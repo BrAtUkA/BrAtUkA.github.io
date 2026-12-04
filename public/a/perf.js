@@ -30,7 +30,7 @@
     const nv = performance.getEntriesByType('navigation')[0]; if (!nv || nv.activationStart > 0 || nv.type === 'back_forward') return;
     const fcp = (performance.getEntriesByName('first-contentful-paint')[0] || {}).startTime;
     const rb = performance.getEntriesByType('resource').filter((r) => r.renderBlockingStatus === 'blocking').map((r) => `${r.name.split('/').pop().split('?')[0]} ${ms(r.responseEnd)}`);
-    log(`  load: response starts ${ms(nv.responseStart)} ms, HTML done ${ms(nv.responseEnd)}, parsed ${ms(nv.domInteractive)}, DOMContentLoaded ${ms(nv.domContentLoadedEventEnd)}, first paint ${fcp ? ms(fcp) : '?'}, load ${ms(nv.loadEventEnd)}${rb.length ? ' | render-blocking: ' + rb.join(', ') : ''}`);
+    log(`  load: response starts ${ms(nv.responseStart)} ms, HTML done ${ms(nv.responseEnd)}, parsed ${ms(nv.domInteractive)}, DOMContentLoaded ${ms(nv.domContentLoadedEventEnd)}, first paint ${fcp ? ms(fcp) : '?'}, load ${ms(nv.loadEventEnd)}, via ${nv.nextHopProtocol || '?'}${rb.length ? ' | render-blocking: ' + rb.join(', ') : ''}`);
   };
   if (document.readyState === 'complete') setTimeout(loadLine, 0); else addEventListener('load', () => setTimeout(loadLine, 0));
   const hero = () => { const d = window.__heroDiag; if (d) log(`  hero: ${d.mode}${d.why && d.why.length ? ' (' + d.why.join('; ') + ')' : ''}, ${d.renderer}, ${d.fps || ''}`); };

@@ -20,8 +20,12 @@
   // ── images fade in once decoded ──
   for (const t of tiles) {
     const im = t.querySelector('img'); if (!im) continue;
-    const done = () => im.classList.add('ld');
-    if (im.complete && im.naturalWidth) done(); else { im.addEventListener('load', done, {once: true}); im.addEventListener('error', done, {once: true}); }
+    // a picture already there (from the cache), or arriving while the page is prepared unseen (prerendered for the next
+    // click, or in a background tab), is simply shown: no fade, and no blurred placeholder left for the first frame
+    // anyone sees (the first frame of a page transition) to draw
+    const unseen = () => document.prerendering || document.visibilityState === 'hidden';
+    const done = (now) => { if (now === true || unseen()) t.classList.add('pre'); im.classList.add('ld'); };
+    if (im.complete && im.naturalWidth) done(true); else { im.addEventListener('load', done, {once: true}); im.addEventListener('error', done, {once: true}); }
   }
 
   // ── loops: only a few play at once ──

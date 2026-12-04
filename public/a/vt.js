@@ -61,10 +61,11 @@
     if (HTMLScriptElement.supports && HTMLScriptElement.supports('speculationrules') && !(navigator.connection && navigator.connection.saveData)) {
       const sr = document.createElement('script'); sr.type = 'speculationrules';
       const site = { and: [{ href_matches: '/*' }, { not: { href_matches: '/a/*' } }, { not: { href_matches: '*.*' } }, { not: { selector_matches: '[target=_blank], .m, [download]' } }] };
-      // the three section pages are fetched straight away (their HTML only, a few dozen KB), any other page of the site
-      // on hover; hovering also prerenders it
+      // on hover (or press): fetched and prerendered. Nothing is fetched ahead without a hover: a click waits for a
+      // fetch of its page already under way, and one started with the page's own pictures and loops could be slow to
+      // answer (a first click once waited seconds on one)
       sr.textContent = JSON.stringify({
-        prefetch: [{ urls: ['/renders/', '/gallery/', '/projects/'].filter((u) => u !== location.pathname), eagerness: 'immediate' }, { where: site, eagerness: 'moderate' }],
+        prefetch: [{ where: site, eagerness: 'moderate' }],
         prerender: [{ where: site, eagerness: 'moderate' }] });
       document.head.appendChild(sr);
     }

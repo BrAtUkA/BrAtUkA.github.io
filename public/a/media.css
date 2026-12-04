@@ -12,6 +12,7 @@
 /* once the picture is in, its blurred placeholder is gone: a CSS blur behind every tile cost hundreds of ms a frame on
    machines drawing without the GPU (and in every page transition), though nothing of it showed */
 .js .m:has(img.ld) .lq{visibility:hidden;transition:visibility 0s linear .7s}   /* after the picture's own .6 s fade-in */
+.js .m.pre img{transition:none}.js .m.pre .lq{display:none}   /* there before anyone saw the page (a/media.js) */
 .m video{opacity:0;transition:opacity .6s ease}
 .m video.on{opacity:1}
 .m::after{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(0deg, rgba(0,0,0,.28), transparent 38%);opacity:0;transition:opacity .4s}
