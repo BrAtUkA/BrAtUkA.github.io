@@ -25,6 +25,14 @@
   const ua = navigator.userAgentData ? navigator.userAgentData.brands.map((b) => b.brand + ' ' + b.version).filter((b) => !/Not/.test(b)).join(', ') : navigator.userAgent;
   let st = {}; try { st = { gfx: localStorage.getItem('gfx'), glcost: localStorage.getItem('glcost') }; } catch (e) {}
   log(`page ${location.pathname} | ${ua} | ${innerWidth}x${innerHeight} @${devicePixelRatio}x | cores ${navigator.hardwareConcurrency || '?'}, memory ${navigator.deviceMemory || '?'} GB | gfx ${st.gfx}, glass setup ${st.glcost} ms${navigator.connection ? ' | net ' + navigator.connection.effectiveType + (navigator.connection.saveData ? ' save-data' : '') : ''}`);
+  // where a fresh load's time goes: server, HTML, parsing, first paint, and every file that held the first render
+  const loadLine = () => {
+    const nv = performance.getEntriesByType('navigation')[0]; if (!nv || nv.activationStart > 0 || nv.type === 'back_forward') return;
+    const fcp = (performance.getEntriesByName('first-contentful-paint')[0] || {}).startTime;
+    const rb = performance.getEntriesByType('resource').filter((r) => r.renderBlockingStatus === 'blocking').map((r) => `${r.name.split('/').pop().split('?')[0]} ${ms(r.responseEnd)}`);
+    log(`  load: response starts ${ms(nv.responseStart)} ms, HTML done ${ms(nv.responseEnd)}, parsed ${ms(nv.domInteractive)}, DOMContentLoaded ${ms(nv.domContentLoadedEventEnd)}, first paint ${fcp ? ms(fcp) : '?'}, load ${ms(nv.loadEventEnd)}${rb.length ? ' | render-blocking: ' + rb.join(', ') : ''}`);
+  };
+  if (document.readyState === 'complete') setTimeout(loadLine, 0); else addEventListener('load', () => setTimeout(loadLine, 0));
   const hero = () => { const d = window.__heroDiag; if (d) log(`  hero: ${d.mode}${d.why && d.why.length ? ' (' + d.why.join('; ') + ')' : ''}, ${d.renderer}, ${d.fps || ''}`); };
   addEventListener('pagehide', hero);
 
@@ -40,6 +48,8 @@
 
   // gaps between drawn frames (catches GPU / compositor stalls that never show as main-thread work)
   let last = 0; const gaps = [];
+  // a page frozen in the back/forward cache, or a hidden tab, is not a stall
+  addEventListener('pageshow', () => { last = 0; }); document.addEventListener('visibilitychange', () => { last = 0; });
   const raf = (t) => {
     if (last && t - last > 50 && document.visibilityState === 'visible') gaps.push([last, t - last]);
     last = t; requestAnimationFrame(raf);

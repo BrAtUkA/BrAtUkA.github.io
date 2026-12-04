@@ -337,9 +337,15 @@ void main() {
     const n = (st.mx * W - B0.x) / Math.max(1, B0.x);
     const u = .5 * Math.max(-1, Math.min(1, n)), v = st.my - .5, sc = Math.min(1, st.scroll / H);
     // in frames: the pointer's share of the frames left of rest (data-ta scales it), minus the scroll turning it away
-    const deg = Math.max(TURN.use[0], Math.min(TURN.use[1], n * -TURN.use[0] * FA)) - 18 * sc;    // one rate: the left edge is the left end
+    const aim = Math.max(TURN.use[0], Math.min(TURN.use[1], n * -TURN.use[0] * FA)) - 18 * sc;    // one rate: the left edge is the left end
+    // The frames arrive after the intro, by which time the pointer may already be asking for an angle. They take over
+    // from the still plate at the rest pose (the same picture, so the switch is invisible) and the B then turns over
+    // to the pointer at an unhurried pace, instead of two different angles crossfading.
+    if (TURN.ready && !TURN.at) TURN.at = now;
+    const into = TURN.at ? Math.min(1, (now - TURN.at) / 1400) : 0, ease = into * into * into * (into * (into * 6 - 15) + 10);
+    const deg = aim * ease;
     const layer = (FR + deg / FD - TURN.i0) / TURN.step;                  // which loaded frame
-    if (TURN.ready) TURN.mix = Math.min(1, TURN.mix + dt / .6);              // ease from the still plate to the frames
+    if (TURN.ready) TURN.mix = Math.min(1, TURN.mix + dt / .2);              // the switch, at the rest pose
     return {
       gx: 3 * w * (1 - outQuart((t - .05) / 2.0)) - st.scroll * .45,   // the glass only moves with the intro and scroll: no idle crawl
       bx: B0.x - PLATE.dx * Hb * aspect - u * 26,

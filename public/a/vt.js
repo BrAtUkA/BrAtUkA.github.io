@@ -117,25 +117,7 @@
   // renderer and keeps it in localStorage), and any visit where a transition ran far below 20 frames a second: pages
   // change at once, which is quicker and steadier than any animation there
   const plain = () => { try { return localStorage.getItem('gfx') === 'soft' || sessionStorage.getItem('vt-plain') === '1'; } catch (e) { return false; } };
-  // "See all" comes in three designs while one is chosen (the lab panel, on the preview site or with ?vtlab):
-  // a = ripple, b = lift and lay out, c = camera. html[data-vtv] keys the CSS; a/vt.js the timing.
-  let VTV = 'a'; try { VTV = localStorage.getItem('vt-var') || 'a'; } catch (e) {}
-  html.dataset.vtv = VTV;
-  // the lab panel (the preview site, or ?vtlab once): the design and a slow-motion speed, both kept
-  try { if (/[?&]vtlab\b/.test(location.search)) localStorage.setItem('vt-lab', '1'); } catch (e) {}
-  const LAB = location.hostname === 'preview.bratuka.dev' || (() => { try { return localStorage.getItem('vt-lab') === '1'; } catch (e) { return false; } })();
-  if (LAB) addEventListener('DOMContentLoaded', () => {
-    const p = document.createElement('div'); p.className = 'vt-lab'; p.setAttribute('aria-label', 'Transition lab');
-    p.innerHTML = '<span>See all</span>' + [['a', 'Ripple'], ['b', 'Lift'], ['c', 'Camera']].map(([v, t]) => `<button type="button" data-v="${v}">${v.toUpperCase()} ${t}</button>`).join('')
-      + '<span>speed</span>' + [1, 2, 4].map((k) => `<button type="button" data-k="${k}">${k}×</button>`).join('');
-    const speed = () => { try { return +sessionStorage.getItem('vtslow') || 1; } catch (e) { return 1; } };
-    const mark = () => { p.querySelectorAll('[data-v]').forEach((b) => b.classList.toggle('on', b.dataset.v === VTV)); p.querySelectorAll('[data-k]').forEach((b) => b.classList.toggle('on', +b.dataset.k === speed())); };
-    p.addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return;
-      try { if (b.dataset.v) { VTV = html.dataset.vtv = b.dataset.v; localStorage.setItem('vt-var', VTV); }
-        if (b.dataset.k) { sessionStorage.setItem('vtslow', b.dataset.k); html.style.setProperty('--vtk', b.dataset.k); } } catch (er) {}
-      mark(); });
-    document.body.appendChild(p); mark();
-  });
+
   if (!('onpagereveal' in window) || matchMedia('(prefers-reduced-motion: reduce)').matches) { done(); return; }
   try {
     const q = new URLSearchParams(location.search).get('vtslow');
@@ -310,7 +292,7 @@
     // exactly where the preview was
     if (!traverse && (here.k === 'renders' || here.k === 'gallery')) {
       const h = $('.hero .intro h1 .vt-t'), w = $('main .wall');
-      const y = rec.head != null && h ? h.getBoundingClientRect().top + scrollY - rec.head : rec.preview != null && w ? w.getBoundingClientRect().top + scrollY - rec.preview : null;
+      const y = rec.head != null && h ? h.getBoundingClientRect().top + scrollY - Math.min(rec.head, innerHeight * .32) : rec.preview != null && w ? w.getBoundingClientRect().top + scrollY - rec.preview : null;
       if (y != null) scrollTo(0, Math.max(0, y));
     }
     // the glass is carried only when both pages show it; otherwise it is part of the page (under its own words)
@@ -340,28 +322,30 @@
       }
       name(el, k, edge); matched.add(k);
     }
-    // Home from a full page: the wall rewinds. As if the wall scrolled back to its top, everything moves by one distance
-    // with one easing: the wall's first block comes down (or up) onto the preview and shrinks into it, the rest of the
-    // wall slides on with the old page as it clears, and the home page slides in with the block. A long way is
-    // shortened (the block starts at most 70% of a screen away), so nothing whips past. Nothing fades in place.
+    // Home from a full page: the camera pulls back out. The preview's own tiles shrink back into the preview; where
+    // they were on screen they start exactly there, and when the wall had been scrolled far past them they start just
+    // above the screen (never from thousands of pixels away). Nothing else travels: the wall in view recedes and clears,
+    // and the home page settles in from a little larger, both anchored on the preview.
     const pv = here.k === 'home' && (there.k === 'renders' || there.k === 'gallery') ? $((there.k === 'renders' ? '#art' : '#gallery') + ' .preview .grid') : null;
     const block = pv ? pv.getBoundingClientRect() : null;
-    if (rec.wall != null && block && block.top < innerHeight * .9 && block.bottom > innerHeight * .1) {
-      const D = block.top - rec.wall, cap = innerHeight * .7, S = Math.max(-cap, Math.min(cap, D)), off = D - S, E = 'cubic-bezier(.22, .8, .16, 1)';
-      // per design: the tiles leave in reverse order (ripple: farthest first; lay out: last laid, first gathered)
-      const tiles = [...matched].filter((k) => rec.keys[k].r), mine = slots(here), at = (k) => mine.get(k).getBoundingClientRect();
-      const rank = new Map((VTV === 'c' ? [] : tiles.slice().sort((a, b) => VTV === 'b' ? (at(b).top - at(a).top || at(b).left - at(a).left) : (at(b).top + at(b).left) - (at(a).top + at(a).left))).map((k, i) => [k, i]));
-      for (const k of matched) {
-        const info = rec.keys[k]; if (!info.r) continue;
-        const [x, y, w, h] = info.r, dl = rank.has(k) ? Math.min(rank.get(k) * 18, 140) : 0;
-        css(`@keyframes vr-${k}{from{transform:translate(${x.toFixed(1)}px, ${(y + off).toFixed(1)}px);width:${w.toFixed(1)}px;height:${h.toFixed(1)}px}}`);
-        css(`::view-transition-group(${k}){animation:calc(.64s * var(--vtk)) ${E} calc(${dl}ms * var(--vtk)) both vr-${k} !important}`);
+    const carried = [...matched].filter((k) => rec.keys[k].r);
+    if (block && block.top < innerHeight * .9 && block.bottom > innerHeight * .1 && carried.some((k) => k.startsWith('t-'))) {
+      const H = innerHeight;
+      const bc = [(block.left + block.right) / 2, (block.top + block.bottom) / 2], E = 'cubic-bezier(.3, 0, .16, 1)';
+      for (const k of carried) {
+        const [x, y, w, h] = rec.keys[k].r, el = slots(here).get(k), nr = el ? el.getBoundingClientRect() : null;
+        const dl = nr ? Math.min(Math.hypot(nr.left + nr.width / 2 - bc[0], nr.top + nr.height / 2 - bc[1]) * .08, 70) : 0;
+        // on screen: from exactly where it was; nowhere on screen: from close to the camera (a little larger, clear),
+        // settling into the preview, so nothing appears out of nowhere or crosses the screen
+        const away = y + h < 0 || y > H;                               // this piece was off screen (above or below)
+        const f = away && nr ? (() => { const g = 1.14; return `transform:translate(${(bc[0] + (nr.left - bc[0]) * g).toFixed(1)}px, ${(bc[1] + (nr.top - bc[1]) * g).toFixed(1)}px);width:${(nr.width * g).toFixed(1)}px;height:${(nr.height * g).toFixed(1)}px;opacity:0`; })()
+          : `transform:translate(${x.toFixed(1)}px, ${y.toFixed(1)}px);width:${w.toFixed(1)}px;height:${h.toFixed(1)}px`;
+        css(`@keyframes vr-${k}{from{${f}}${away && nr ? '45%{opacity:1}' : ''}}`);
+        css(`::view-transition-group(${k}){animation:calc(.74s * var(--vtk)) ${E} calc(${dl.toFixed(0)}ms * var(--vtk)) both vr-${k} !important}`);
       }
-      // the camera pulls out: the wall shrinks a little as it goes, home settles from a little larger
-      const so = VTV === 'c' ? ' scale(.94)' : '', sn = VTV === 'c' ? ' scale(1.04)' : '';
-      css(`@keyframes vr-old{to{transform:translateY(${S.toFixed(1)}px)${so}}}@keyframes vr-new{from{transform:translateY(${(-S).toFixed(1)}px)${sn}}}`);
-      css(`::view-transition-old(root){animation:calc(.64s * var(--vtk)) ${E} both vr-old, calc(.3s * var(--vtk)) cubic-bezier(.3, .1, .5, 1) both vt-out !important}`);
-      css(`::view-transition-new(root){animation:calc(.64s * var(--vtk)) ${E} both vr-new, calc(.42s * var(--vtk)) cubic-bezier(.2, .6, .3, 1) calc(.12s * var(--vtk)) both vt-in !important}`);
+      const o = `${bc[0].toFixed(0)}px ${bc[1].toFixed(0)}px`;
+      css(`::view-transition-old(root){transform-origin:${o};animation:calc(.42s * var(--vtk)) cubic-bezier(.4, 0, .6, 1) both vt-recede-out !important}`);
+      css(`::view-transition-new(root){transform-origin:${o};animation:calc(.6s * var(--vtk)) cubic-bezier(.2, .7, .2, 1) calc(.1s * var(--vtk)) both vt-settle !important}`);
     }
     // slots that found no partner leave with the page: their old capture fades out where it was
     for (const [k] of Object.entries(rec.keys)) {
@@ -371,43 +355,20 @@
     if ((here.k === 'renders' || here.k === 'gallery') && !traverse) expand(matched, rec);
   }
 
-  // Each design times the carried tiles one by one (ripple from the heading / reading order / a wave from the centre)
-  // and brings the rest of the wall in its own way. A new tile only starts once its picture is decoded (at most 250 ms
-  // late), so nothing ever fills in on screen.
+  // "See all" is a camera pushing in: the preview's block grows into the wall (each tile a moment apart, in a wave
+  // from the block's centre) while the home page recedes behind it; the rest of the wall comes up from slightly behind
+  // in the same wave. A new tile only starts once its picture is decoded (at most 250 ms late), so nothing fills in.
   function expand(matched, rec) {
-    const k = [...matched].filter((x) => x.startsWith('t-')), mine = slots(page(location.href));
-    const rects = k.map((x) => [x, mine.get(x).getBoundingClientRect()]);
+    const mine = slots(page(location.href)), rects = [...matched].filter((x) => x.startsWith('t-')).map((x) => [x, mine.get(x).getBoundingClientRect()]);
     if (!rects.length) return;
     const B = { left: Math.min(...rects.map(([, r]) => r.left)), top: Math.min(...rects.map(([, r]) => r.top)), right: Math.max(...rects.map(([, r]) => r.right)), bottom: Math.max(...rects.map(([, r]) => r.bottom)) };
-    const bc = [(B.left + B.right) / 2, (B.top + B.bottom) / 2], hd = $('.hero .intro h1 .vt-t'), hr = hd ? hd.getBoundingClientRect() : null;
-    const O = hr ? [hr.left, hr.bottom] : [B.left, B.top];
+    const bc = [(B.left + B.right) / 2, (B.top + B.bottom) / 2];
     const ctr = (r) => [r.left + r.width / 2, r.top + r.height / 2], dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
-    const read = (a, b) => (Math.abs(a.top - b.top) > 8 ? a.top - b.top : a.left - b.left);
-    // the carried tiles
-    if (VTV === 'a') {
-      rects.sort((a, b) => dist(ctr(a[1]), O) - dist(ctr(b[1]), O)).forEach(([x], i) =>
-        css(`::view-transition-group(${x}){animation-delay:calc(${Math.min(i * 26, 200)}ms * var(--vtk)) !important;animation-duration:calc(.7s * var(--vtk)) !important;animation-timing-function:cubic-bezier(.3, 1.14, .42, 1) !important}`));
-    } else if (VTV === 'b') {
-      // lift: the block rises toward the viewer as one (scaled about its own centre), then each tile lays itself out
-      rects.sort((a, b) => read(a[1], b[1])).forEach(([x, nr], i) => {
-        const info = rec.keys[x]; if (!info || !info.r) return;
-        const [ox, oy, ow, oh] = info.r, s = 1.035, lx = bc[0] + (ox - bc[0]) * s, ly = bc[1] + (oy - bc[1]) * s - 10;
-        css(`@keyframes vl-${x}{0%{transform:translate(${ox.toFixed(1)}px, ${oy.toFixed(1)}px);width:${ow.toFixed(1)}px;height:${oh.toFixed(1)}px}` +
-            `${Math.round(22 + i * 3)}%{transform:translate(${lx.toFixed(1)}px, ${ly.toFixed(1)}px);width:${(ow * s).toFixed(1)}px;height:${(oh * s).toFixed(1)}px;animation-timing-function:cubic-bezier(.3, .9, .25, 1)}}`);
-        css(`::view-transition-group(${x}){animation:calc(.86s * var(--vtk)) cubic-bezier(.25, .1, .25, 1) both vl-${x} !important}`);
-      });
-    } else {
-      rects.forEach(([x, nr]) => css(`::view-transition-group(${x}){animation-delay:calc(${Math.min(dist(ctr(nr), bc) * .1, 90).toFixed(0)}ms * var(--vtk)) !important;animation-duration:calc(.74s * var(--vtk)) !important;animation-timing-function:cubic-bezier(.62, 0, .22, 1) !important}`));
-      css(`::view-transition-old(root){transform-origin:${bc[0].toFixed(0)}px ${bc[1].toFixed(0)}px}`);
-    }
-    // the rest of the wall
-    const rest = $$('main .wall .m').filter((t) => !matched.has(tileKey(t)) && seen(t));
-    const order = VTV === 'b' ? rest.slice().sort((a, b) => read(a.getBoundingClientRect(), b.getBoundingClientRect())) : rest;
-    order.forEach((t, i) => {
-      const r = t.getBoundingClientRect(), c = ctr(r), [dx, dy] = toward(B, c[0], c[1]);
-      const d = VTV === 'b' ? .22 + Math.min(i * .032, .4) : VTV === 'c' ? .1 + Math.min(dist(c, bc) / innerHeight * .3, .32) : .02 + Math.min(Math.hypot(dx, dy) / innerHeight * .3, .26);
-      t.style.setProperty('--fx', (dx * .9).toFixed(1) + 'px'); t.style.setProperty('--fy', (dy * .9).toFixed(1) + 'px'); t.style.setProperty('--d', d.toFixed(3) + 's');
-      t.classList.add('vt-deal');
+    rects.forEach(([x, nr]) => css(`::view-transition-group(${x}){animation-delay:calc(${Math.min(dist(ctr(nr), bc) * .1, 90).toFixed(0)}ms * var(--vtk)) !important;animation-duration:calc(.74s * var(--vtk)) !important;animation-timing-function:cubic-bezier(.62, 0, .22, 1) !important}`));
+    css(`::view-transition-old(root){transform-origin:${bc[0].toFixed(0)}px ${bc[1].toFixed(0)}px}`);
+    $$('main .wall .m').filter((t) => !matched.has(tileKey(t)) && seen(t)).forEach((t) => {
+      const c = ctr(t.getBoundingClientRect());
+      t.style.setProperty('--d', (.1 + Math.min(dist(c, bc) / innerHeight * .3, .32)).toFixed(3) + 's'); t.classList.add('vt-deal');
       const im = t.querySelector('img');
       if (im && !(im.complete && im.naturalWidth)) {               // held (hidden) until its picture is decoded
         t.style.animationPlayState = 'paused';
