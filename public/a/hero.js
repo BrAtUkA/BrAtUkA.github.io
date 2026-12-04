@@ -382,17 +382,19 @@ void main() {
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 
-  let running = false, visible = true, raf = 0, win = 0, winN = 0, winStart = 0, goodSince = 0, lastChange = 0;
+  let skip = false, running = false, visible = true, raf = 0, win = 0, winN = 0, winStart = 0, goodSince = 0, lastChange = 0;
   function setTier(n, now) { tier = n; lastChange = now; goodSince = 0; layout(); }
   function frame(now) {
     if (!running) return;
     // during a page transition the glass holds its last frame: it is part of the moving page, half a second of its slow
     // drift is not missed, and the graphics chip is left to the transition (on built-in graphics, drawing both made
     // Back stutter). The frames are not counted either, so a transition never lowers the glass's quality tier.
-    if (drew && document.documentElement.classList.contains('vt')) { last = 0; win = 0; winN = 0; winStart = now; raf = requestAnimationFrame(frame); return; }
+    // (?vtlab, a/vt.js: 'live' draws on, 'half' every other frame; either way the frames are not counted)
+    const inVt = drew && document.documentElement.classList.contains('vt'), how = inVt && window.__vtlab ? window.__vtlab().glass : 'hold';
+    if (inVt && (how === 'hold' || (how === 'half' && (skip = !skip)))) { if (how === 'hold') last = 0; win = 0; winN = 0; winStart = now; raf = requestAnimationFrame(frame); return; }
     const dt = Math.min(.05, last ? (now - last) / 1000 : 1 / 60); last = now;
     draw(state(now, dt));
-    win += dt * 1000; winN++;
+    if (inVt) { win = 0; winN = 0; winStart = now; } else { win += dt * 1000; winN++; }
     if (now - winStart > 1000) {
       const avg = win / winN;
       if (FORCED < 0 && now - t0 > 1500) {

@@ -16,6 +16,23 @@
 (() => {
   let done; window.__vtDone = new Promise((r) => { done = r; });
   const html = document.documentElement;
+  // ── ?vtlab: what the arriving page does while a transition runs, to be chosen by feel on real machines (a panel at
+  // the bottom left switches it on every page; ?vtlab=off ends the lab). The glass (a/hero.js) and the loops
+  // (a/media.js) read it at each transition.
+  //   A  all live         the glass draws every frame; loops play, new ones start as usual
+  //   B  light glass      the glass draws every other frame; loops as A
+  //   C  loops keep       the glass draws every frame; playing loops go on, new ones wait for the end
+  //   D  hold             the glass holds its frame; loops pause, and start again afterwards (the default)
+  const LAB = { A: ['live', 'live', 'All live'], B: ['half', 'live', 'Light glass'], C: ['live', 'keep', 'Loops keep'], D: ['hold', 'hold', 'Hold'] };
+  try { const m = location.search.match(/[?&]vtlab(?:=(\w+))?/); if (m) { if (m[1] === 'off') localStorage.removeItem('vtlab'); else localStorage.setItem('vtlab', LAB[(m[1] || '').toUpperCase()] ? m[1].toUpperCase() : localStorage.getItem('vtlab') || 'A'); } } catch (e) {}
+  const labKey = () => { try { return localStorage.getItem('vtlab') || ''; } catch (e) { return ''; } };
+  window.__vtlab = () => { const v = LAB[labKey()] || LAB.D; return { glass: v[0], loops: v[1] }; };
+  if (labKey()) document.addEventListener('DOMContentLoaded', () => {
+    const box = document.createElement('div'); box.className = 'vt-lab'; box.setAttribute('aria-label', 'Transition lab');
+    const paint = () => { const k = labKey(); box.innerHTML = Object.entries(LAB).map(([x, v]) => `<button type="button" data-k="${x}" aria-pressed="${x === k}" title="${v[2]}">${x}<span> ${v[2]}</span></button>`).join(''); };
+    paint(); box.addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; try { localStorage.setItem('vtlab', b.dataset.k); } catch (er) {} paint(); });
+    addEventListener('pageshow', paint); document.body.appendChild(box);
+  });
   // Arriving from another page of the site: the first frame waits until the pieces a transition needs are parsed (the
   // home page whole, a full page's first 36 tiles), so the transition finds them laid out. Only then: a fresh visit
   // paints as soon as it can.
@@ -52,7 +69,7 @@
       const tick = (t) => { if (!on) return; if (last) worst = Math.max(worst, t - last); last = t; frames++; requestAnimationFrame(tick); };
       e.viewTransition.ready.then(() => { plog('  transition ran'); requestAnimationFrame(tick); }, (er) => plog(`  transition SKIPPED: ${er && er.name}: ${er && er.message}`));
       e.viewTransition.finished.then(() => { on = false; const ms = performance.now() - t0;
-        if (frames) plog(`  done in ${Math.round(ms)} ms: ${Math.round(frames / (ms / 1000))} fps, worst frame ${Math.round(worst)} ms (${[...e.viewTransition.types].join(' ')})`); });
+        if (frames) plog(`  done in ${Math.round(ms)} ms: ${Math.round(frames / (ms / 1000))} fps, worst frame ${Math.round(worst)} ms (${[...e.viewTransition.types].join(' ')})${labKey() ? ' [lab ' + labKey() + ']' : ''}`); });
     });
   }
   // Pages are prepared before the click: hovering a link to another page of the site (or pressing on it) has Chrome
@@ -247,25 +264,6 @@
       info.src = cv.toDataURL('image/jpeg', .82); info.vt = v.currentTime; return true;
     } catch (e) { return false; }
   }
-  // "See all" answers the press at once: everything but that section dims a little (vt.css .vt-pressing), and the
-  // transition carries on the same way, fading the old page out. Nothing moves before the camera does: a press that
-  // moved the preview had the camera start against it, a change of direction and speed. Undone if no navigation follows.
-  let pressT = 0;
-  const unpress = (now) => {
-    clearTimeout(pressT); if (!html.classList.contains('vt-pressing')) return;
-    if (now === true) { html.classList.add('vt-np'); requestAnimationFrame(() => requestAnimationFrame(() => html.classList.remove('vt-np'))); }   // a page back from the cache: as it was, at once
-    html.classList.remove('vt-pressing'); $$('.vt-press').forEach((el) => el.classList.remove('vt-press'));
-  };
-  addEventListener('pageshow', () => unpress(true));
-  addEventListener('pointerdown', (e) => {
-    const a = e.target && e.target.closest && e.target.closest('a[href]'); if (!a || e.button || e.ctrlKey || e.metaKey || e.shiftKey) return;
-    const h = page(location.href), t = page(a.href);
-    if (h.k === 'home' && (t.k === 'renders' || t.k === 'gallery')) {
-      const sec = document.querySelector(t.k === 'renders' ? '#art' : '#gallery'), g = sec && sec.querySelector('.preview .grid');
-      if (g && seen(g)) { sec.classList.add('vt-press'); html.classList.add('vt-pressing'); clearTimeout(pressT); pressT = setTimeout(() => { if (document.visibilityState === 'visible') unpress(); }, 1400); }
-    }
-  }, { passive: true, capture: true });
-  addEventListener('pointercancel', unpress);
   // pressing a link to a page that takes tiles: hold the loops that would be carried
   addEventListener('pointerdown', (e) => {
     const a = e.target && e.target.closest && e.target.closest('a[href]'); if (!a || e.button) return;

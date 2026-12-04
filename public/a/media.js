@@ -62,7 +62,11 @@
   // a page transition: the loops hold the frame they show (a page back from the cache resumes them all at once otherwise,
   // with the transition, which made Back stutter on built-in graphics); afterwards they start again one at a time
   let moving = false;
-  addEventListener('vt:start', () => { moving = true; for (const t of loops) { const v = t.querySelector('video'); if (v && !v.paused && !v.dataset.keep) v.pause(); } });
+  // (?vtlab, a/vt.js: 'live' carries on as usual, 'keep' lets playing loops go on and starts no new ones until the end)
+  addEventListener('vt:start', () => {
+    const how = window.__vtlab ? window.__vtlab().loops : 'hold'; if (how === 'live') return;
+    moving = true; if (how === 'hold') for (const t of loops) { const v = t.querySelector('video'); if (v && !v.paused && !v.dataset.keep) v.pause(); }
+  });
   addEventListener('vt:end', () => { moving = false; lastStart = -1e9; schedule(); });
   function schedule() {
     if (!loops.length || !picked || moving) return;
