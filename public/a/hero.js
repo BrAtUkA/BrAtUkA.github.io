@@ -341,9 +341,14 @@ void main() {
     // The frames arrive after the intro, by which time the pointer may already be asking for an angle. They take over
     // from the still plate at the rest pose (the same picture, so the switch is invisible) and the B then turns over
     // to the pointer at an unhurried pace, instead of two different angles crossfading.
-    if (TURN.ready && !TURN.at) TURN.at = now;
-    const into = TURN.at ? Math.min(1, (now - TURN.at) / 1400) : 0, ease = into * into * into * (into * (into * 6 - 15) + 10);
-    const deg = aim * ease;
+    // A spring (critically damped) carries it from the rest pose to the pointer's angle: it gets going quickly and
+    // lands softly, settling in about 0.8 s; after that the angle follows the pointer directly.
+    if (TURN.ready && !TURN.at) { TURN.at = now; TURN.d = 0; TURN.v = 0; }
+    if (TURN.at && !TURN.free) {
+      for (let k = 0, n = Math.max(1, Math.ceil(dt / .008)), h = dt / n; k < n; k++) [TURN.d, TURN.v] = spring(TURN.d, TURN.v, aim, 7.5, h);
+      if (now - TURN.at > 1500) TURN.free = true;
+    }
+    const deg = TURN.free ? aim : TURN.at ? TURN.d : 0;
     const layer = (FR + deg / FD - TURN.i0) / TURN.step;                  // which loaded frame
     if (TURN.ready) TURN.mix = Math.min(1, TURN.mix + dt / .2);              // the switch, at the rest pose
     return {
@@ -517,7 +522,7 @@ void main() {
     if (document.fonts) document.fonts.ready.then(() => { layout(); if (!running) draw(state(performance.now(), 0)); });
     // the turn frames come after any page transition and after the intro, once the page is idle: fetching, decoding and
     // uploading 65 pictures is the heaviest thing the page does, and it must never land on the first impression
-    if (LOOK.turn > 0 && !POSTER && !STILL && HAS_TURN) Promise.all([window.__vtDone, window.__introDone].map((x) => x || Promise.resolve()))
+    if (LOOK.turn > 0 && !POSTER && !STILL && HAS_TURN) Promise.resolve(window.__introDone)
       .then(() => new Promise((r) => (window.requestIdleCallback ? requestIdleCallback(r, { timeout: 3000 }) : setTimeout(r, 200)))).then(loadTurn);
     report();
     // test hook: ?lose loses the context 3 s in (?lose=hold keeps it lost) to check the recovery
@@ -537,8 +542,7 @@ void main() {
     if (!e.viewTransition) { go(); return; }
     // not carried from the old page: set up once the transition is over (nothing blocks it midway) and faded in;
     // carried: set up right after the first frame (the old glass is held until this one draws)
-    if (cv.style.viewTransitionName === 'none') { fadeIn = true; e.viewTransition.finished.then(go, go); }
-    else e.viewTransition.ready.then(() => requestAnimationFrame(() => setTimeout(go, 0)), go);
+    fadeIn = true; e.viewTransition.ready.then(() => requestAnimationFrame(() => setTimeout(go, 0)), go);   // part of the page, live: it fades in where it is
   }, { once: true });
   setTimeout(go, 2500 * (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--vtk')) || 1));
 })();
