@@ -26,6 +26,13 @@
   let st = {}; try { st = { gfx: localStorage.getItem('gfx'), glcost: localStorage.getItem('glcost') }; } catch (e) {}
   log(`page ${location.pathname} | ${ua} | ${innerWidth}x${innerHeight} @${devicePixelRatio}x | cores ${navigator.hardwareConcurrency || '?'}, memory ${navigator.deviceMemory || '?'} GB | gfx ${st.gfx}, glass setup ${st.glcost} ms${navigator.connection ? ' | net ' + navigator.connection.effectiveType + (navigator.connection.saveData ? ' save-data' : '') : ''}`);
   // where a fresh load's time goes: server, HTML, parsing, first paint, and every file that held the first render
+  // Back or Forward that loaded the page again instead of restoring it from the back/forward cache: Chrome's reasons
+  (() => {
+    const nv = performance.getEntriesByType('navigation')[0]; if (!nv || nv.type !== 'back_forward' || !nv.notRestoredReasons) return;
+    const out = [], walk = (n) => { if (!n) return; (n.reasons || []).forEach((r) => out.push((r.reason || r) + (n.src ? ' in ' + n.src : ''))); (n.children || []).forEach(walk); };
+    walk(nv.notRestoredReasons);
+    log(`  not restored from the back/forward cache: ${out.length ? out.join(', ') : 'no reason given'}`);
+  })();
   const loadLine = () => {
     const nv = performance.getEntriesByType('navigation')[0]; if (!nv || nv.activationStart > 0 || nv.type === 'back_forward') return;
     const fcp = (performance.getEntriesByName('first-contentful-paint')[0] || {}).startTime;
@@ -58,6 +65,25 @@
   setInterval(() => { if (!gaps.length) return; const g = gaps.splice(0);
     const by = {}; g.forEach(([t, d]) => { const p = phase(t); (by[p] = by[p] || []).push(d); });
     Object.entries(by).forEach(([p, ds]) => log(`frame gaps [${p}]: ${ds.length}× (worst ${ms(Math.max(...ds))} ms, ${ds.map(ms).slice(0, 12).join(' ')}${ds.length > 12 ? ' …' : ''})`)); }, 2000);
+
+  // every picture and video file this page downloads (or takes from the cache), with why it was asked for (a/media.js:
+  // on screen, ahead, viewer, intent), and any file downloaded a second time in this visit
+  try {
+    let seen = {}; try { seen = JSON.parse(sessionStorage.getItem('perf-dl') || '{}'); } catch (e) {}
+    const per = {}; let flushT = 0;
+    const flush = () => { Object.entries(per).forEach(([u, x]) => {
+      const name = u.split('/').pop().split('?')[0], mb = (x.b / 1e6).toFixed(2), wy = (window.__mediaWhy || {})[u];
+      log(`  media: ${name} ${x.b ? mb + ' MB' : 'from cache'}${wy ? ' (' + wy + ')' : ''}${x.b && seen[u] && seen[u] !== location.pathname ? ' AGAIN (first on ' + seen[u] + ')' : ''}`);
+      if (x.b && !seen[u]) seen[u] = location.pathname; delete per[u]; });
+      try { sessionStorage.setItem('perf-dl', JSON.stringify(seen)); } catch (e) {} };
+    new PerformanceObserver((list) => list.getEntries().forEach((x) => {
+      if (!/\/a\/m\/[^?]+\.(webm|mp4|avif|webp)/.test(x.name)) return;
+      if (/\.(avif|webp)/.test(x.name) && !x.transferSize) return;          // pictures: only real downloads
+      const k = x.name; (per[k] = per[k] || { b: 0 }).b += x.transferSize || 0;
+      clearTimeout(flushT); flushT = setTimeout(flush, 1500);
+    })).observe({ type: 'resource', buffered: true });
+    addEventListener('pagehide', flush);
+  } catch (e) { /* no resource timing */ }
 
   // the panel
   const report = () => { let a = []; try { a = JSON.parse(sessionStorage.getItem('perf-log') || '[]'); } catch (e) {}

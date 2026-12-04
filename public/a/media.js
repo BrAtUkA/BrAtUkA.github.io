@@ -46,22 +46,31 @@
     Promise.all([Promise.race([probe, new Promise(r => setTimeout(r, 400))]), window.__introDone || 0]).then(() => { picked = true; schedule(); });
   })();
   let viewing = false;                                // the viewer covers the page (not while it closes)
+  // One file per loop on this device, wherever it shows: home's previews, the full pages and the viewer all ask for the
+  // same file, so it is downloaded once and every later place plays it from the cache. Sized for the largest tile the
+  // wall gives a loop on this screen (a third of the width on wider screens, nearly all of it on a phone); worked out
+  // from the window alone, so a page prepared for the next click agrees with the page that prepared it.
+  const DPR = Math.min(devicePixelRatio || 1, 2);
+  const tileNeed = () => (innerWidth < 600 ? .92 : .34) * innerWidth * DPR;
+  const tierOf = (t) => { const ts = t.dataset.t.split(',').map(Number); return ts.find(x => x >= tileNeed() * .9) || ts[ts.length - 1]; };
+  // the file the browser will play for a base name (the first source it can play, in the order SRC writes them)
+  const fileOf = (b, t) => {
+    const probeV = fileOf.v || (fileOf.v = document.createElement('video'));
+    const o = PREF === 'hevc' ? [[b + '.mp4', HEVC], [b + '.webm', AV1]] : [[b + '.webm', AV1], [b + '.mp4', HEVC]];
+    const hit = o.find(([, ty]) => probeV.canPlayType(ty)); return hit ? new URL(hit[0] + q(t), location.href).href : null;
+  };
+  const loopFile = (t) => fileOf(t.dataset.v + '-g' + tierOf(t), t);
   function attach(t) {
     const v = t.querySelector('video'); if (!v || v.dataset.ok) return v;
     v.dataset.ok = 1;
-    const r = t.getBoundingClientRect(), need = Math.min(r.width, r.height) * Math.min(devicePixelRatio || 1, 2);
-    const tiers = t.dataset.t.split(',').map(Number), tier = tiers.find(x => x >= need * .9) || tiers[tiers.length - 1];
-    const b = t.dataset.v + '-g' + tier;
-    v.innerHTML = SRC(b, t);
+    const b = t.dataset.v + '-g' + tierOf(t);
+    v.innerHTML = SRC(b, t); if (window.__media) window.__media(fileOf(b, t), 'on screen');
     // carried in from the other page mid-loop (a/vt.js): carry on from the frame the tile is showing
     if (t.dataset.resume) { const at = +t.dataset.resume; delete t.dataset.resume; v.addEventListener('loadedmetadata', () => { try { v.currentTime = at % (v.duration || 1e9); } catch (e) {} }, {once: true}); }
     // shown once playing, with a soft fade
     v.addEventListener('playing', () => v.classList.add('on'), {once: true});
     if (window.__plog) v.addEventListener('loadeddata', () => window.__plog(`  loop frame ready: ${(t.dataset.v || '').split('/').pop()}`), {once: true});
     if (window.__plog) v.addEventListener('playing', () => window.__plog(`  loop plays: ${(t.dataset.v || '').split('/').pop()} at ${Math.round(performance.now() - ((performance.getEntriesByType('navigation')[0] || {}).activationStart || 0))} ms`), {once: true});
-    // prepared unseen, Chrome holds a page's videos until it is shown: the file is fetched now, so it plays from the
-    // cache the moment the page appears
-    if (document.prerendering) { const s = [...v.querySelectorAll('source')].find(x => v.canPlayType(x.type)); if (s) fetch(s.src, {priority: 'low'}).then(r => r.arrayBuffer()).catch(() => {}); }
     v.load(); return v;
   }
   let lastStart = -1e9, later = 0;
@@ -98,6 +107,91 @@
       for (const t of loops) { const r = t.getBoundingClientRect(), vis = Math.max(0, Math.min(r.bottom, innerHeight) - Math.max(r.top, 0)); ratio.set(t, r.height ? vis / r.height : 0); }
       schedule();
     });
+  }
+
+  // ── loading ahead, while the visitor reads ──
+  // When the page is idle (shown, its own loading done, its loops in view playing, no transition, no viewer, and 1.5 s
+  // without a scroll, press, key or link hover), the loops the visitor will reach next are fetched, nearest first, one
+  // at a time, at the lowest priority, into the cache; their tiles then start at once. Any of those actions cancels the
+  // file in flight (a click never waits behind it); it carries on at the next idle moment. A budget per visit; none
+  // with Save-Data or on a slow connection. Desktop only: resting on a loop for half a second fetches the viewer's
+  // full-quality file, when the viewer would use it.
+  const net = navigator.connection || {};
+  const slowNet = !!net.saveData || /(^|-)(2g|3g)$/.test(net.effectiveType || '');
+  const BUDGET = (coarse ? 8 : 20) * 1e6;
+  const memo = (() => { try { return JSON.parse(sessionStorage.getItem('ahead') || '{}'); } catch (e) { return {}; } })();   // this visit: files fetched, bytes spent
+  memo.f = memo.f || {}; memo.b = memo.b || 0;
+  const save = () => { try { sessionStorage.setItem('ahead', JSON.stringify(memo)); } catch (e) {} };
+  let lastAct = performance.now(), inflight = null, aheadT = 0;
+  const why = window.__mediaWhy = window.__mediaWhy || {};
+  window.__media = (url, reason) => { if (url && !why[url]) why[url] = reason; };
+  const stopAhead = () => { lastAct = performance.now(); if (inflight) { inflight.abort(); inflight = null; } clearTimeout(aheadT); aheadT = setTimeout(loadAhead, 1600); };
+  ['scroll', 'pointerdown', 'keydown', 'wheel', 'touchstart'].forEach(e => addEventListener(e, stopAhead, {passive: true, capture: true}));
+  addEventListener('pointerover', e => { const a = e.target.closest && e.target.closest('a[href]'); if (a && !a.classList.contains('m')) stopAhead(); }, {passive: true});
+  // Leaving the page: a download still under way keeps Chrome from holding the page in its back/forward cache (Back
+  // would then build it again from scratch, glass and all). So the file in flight is cancelled, and so is any loop
+  // whose file is not all in yet (it picks up again, from the cache, if the visitor comes back); loops already loaded
+  // stay exactly as they are.
+  // (Not when the next page shows the same loops, home and /renders/: there the download carries on for that page.)
+  let goingTo = '';
+  addEventListener('pageswap', e => { try { goingTo = e.activation && e.activation.entry ? new URL(e.activation.entry.url).pathname : ''; } catch (er) { goingTo = ''; } });
+  addEventListener('pageshow', () => { goingTo = ''; });
+  const homeP = p => /^\/(index\.html)?$/.test(p), rendersP = p => /^\/renders\/(index\.html)?$/.test(p);
+  addEventListener('pagehide', () => {
+    if (inflight) { inflight.abort(); inflight = null; }
+    const here = location.pathname;
+    if ((homeP(here) && rendersP(goingTo)) || (rendersP(here) && homeP(goingTo))) return;
+    for (const t of loops) {
+      const v = t.querySelector('video'); if (!v || !v.dataset.ok || whole(v) || v.dataset.keep) continue;
+      v.pause(); v.classList.remove('on'); v.removeAttribute('src'); v.innerHTML = ''; v.load(); delete v.dataset.ok;
+    }
+  });
+  function fetchInto(url, reason) {             // the whole file into the cache, cancellable
+    const ac = new AbortController(); inflight = ac; why[url] = why[url] || reason;
+    return fetch(url, {signal: ac.signal, priority: 'low', credentials: 'same-origin'}).then(r => r.ok ? r.arrayBuffer() : null).then(buf => {
+      if (inflight === ac) inflight = null;
+      if (buf) { memo.f[url] = 1; memo.b += buf.byteLength; save(); }
+      return !!buf;
+    }, () => { if (inflight === ac) inflight = null; return false; });
+  }
+  function idleNow() {
+    if (document.prerendering || document.hidden || viewing || (window.__busy && window.__busy())) return false;
+    if (document.readyState !== 'complete' || performance.now() - lastAct < 1500) return false;
+    // the loops in view are playing (their files are in): nothing of the visitor's is still loading
+    return !loops.some(t => { const v = t.querySelector('video'); return v && v.dataset.ok && !v.paused && v.readyState < 3 && !whole(v); });
+  }
+  function loadAhead() {
+    clearTimeout(aheadT);
+    if (slowNet || !picked || inflight || memo.b > BUDGET || !loops.length) return;
+    if (!idleNow()) { aheadT = setTimeout(loadAhead, 700); return; }
+    // nearest first: just below the screen, then just above, then further away
+    const vh = innerHeight;
+    const next = loops.filter(t => !t.hidden && !reduce)
+      .map(t => { const v = t.querySelector('video'), u = loopFile(t), r = t.getBoundingClientRect(); return [r.top >= 0 ? r.top - vh : -r.bottom * 1.5, t, u, v]; })
+      .filter(([, , u, v]) => u && !memo.f[u] && !(v && v.dataset.ok))
+      .sort((a, b) => Math.max(0, a[0]) - Math.max(0, b[0]))[0];
+    if (!next) return;
+    fetchInto(next[2], 'ahead').then(() => { aheadT = setTimeout(loadAhead, 200); });
+  }
+  if (!slowNet) {
+    const go = () => { aheadT = setTimeout(loadAhead, 1600); };
+    if (document.prerendering) document.addEventListener('prerenderingchange', go, {once: true}); else go();
+    addEventListener('pageshow', e => { if (e.persisted) go(); });
+    document.addEventListener('viewer:close', () => { lastAct = performance.now(); go(); });
+    // resting on a loop: the viewer's full-quality file, when the viewer would use it (desktop; the loop's own file first)
+    if (fine && !coarse) {
+      let restT = 0;
+      addEventListener('pointerover', e => {
+        const t = e.target.closest && e.target.closest('a.m[data-v]'); clearTimeout(restT); if (!t || reduce) return;
+        restT = setTimeout(() => {
+          const f = fit(t), u = fileOf(t.dataset.v + '-m', t);
+          if (!u || memo.f[u] || viewing || !adds(f, t)) return;
+          const v = t.querySelector('video'); if (v && v.dataset.ok && !whole(v)) return;     // the tile's own file is still coming
+          if (inflight) { inflight.abort(); inflight = null; }
+          fetchInto(u, 'intent');
+        }, 500);
+      }, {passive: true});
+    }
   }
 
   // ── wall: the organic bento from the home page, repeating down the page. Each visible tile gets its place in the
@@ -331,8 +425,21 @@
   }
   // steer a video's rate in proportion to its lead x (both encodes share timestamps: same clock, same frame)
   function rate(v, x, g) { const k = Math.round(Math.min(1.5, Math.max(.5, 1 - x * g)) * 1000) / 1000; if (v.playbackRate !== k) v.playbackRate = k; }
+  // full quality only when it adds detail: the viewer shows the loop clearly larger than the tile's file is (large
+  // screens). Otherwise the travelling video is the full picture, and nothing more loads.
+  const adds = (f, t) => Math.min(f.w, f.h) * DPR > tierOf(t) * 1.3;   // (a picture up to 30% larger than its file looks the same)
+  const needsMaster = (el) => { const t = el.__loop; return !!t && adds(el.__f, t); };
+  // ...and it starts only once the tile's file is all in (the two never share the line), or after 6 s at the latest
+  const whole = (v) => { const b = v.buffered, d = v.duration; return d > 0 && b.length > 0 && b.start(0) <= .05 && b.end(b.length - 1) >= d - .15; };
   function startMaster(el) {
     const t = el.__loop, tv = el.__tv; if (!t || !tv || el.__mv || !el.isConnected) return;
+    if (!needsMaster(el)) { hq(el); return; }
+    if (!whole(tv) && !el.__waited) {
+      const t0 = el.__wait0 || (el.__wait0 = performance.now());
+      if (performance.now() - t0 < 6000) { clearTimeout(el.__waitT); el.__waitT = setTimeout(() => { if (cur === el && el.__tv === tv) startMaster(el); }, 250); return; }
+      el.__waited = true;
+    }
+    if (window.__media) window.__media(fileOf(t.dataset.v + '-m', t), 'viewer');
     const mv = document.createElement('video'); mv.className = 'master'; mv.muted = true; mv.loop = true; mv.playsInline = true; mv.preload = 'auto';
     mv.innerHTML = SRC(t.dataset.v + '-m', t);
     el.__in.appendChild(mv); el.__mv = mv;
@@ -373,6 +480,7 @@
   const unloadV = x => { x.pause(); x.removeAttribute('src'); x.innerHTML = ''; x.load(); };
   function release(el) {                              // full quality stops; the travelling video goes home, still playing
     if (!el) return;
+    clearTimeout(el.__waitT);
     if (el.__mv) { unloadV(el.__mv); el.__mv = null; }
     const tv = el.__tv; if (!tv) return; el.__tv = null;
     const h = tv.__home; tv.__home = null; delete tv.dataset.keep; tv.playbackRate = 1;

@@ -544,9 +544,12 @@ void main() {
     } catch (e) { /* keep the intro */ }
     setTimeout(introOver, Math.max(0, t0 + 2800 - performance.now()));   // the glass slide and the light sweep are done by 2.8 s
     if (document.fonts) document.fonts.ready.then(() => { layout(); if (!running) draw(state(performance.now(), 0)); });
-    // the turn frames come after any page transition and after the intro, once the page is idle: fetching, decoding and
-    // uploading 65 pictures is the heaviest thing the page does, and it must never land on the first impression
-    if (LOOK.turn > 0 && !POSTER && !STILL && HAS_TURN) Promise.resolve(window.__introDone)
+    // the turn frames come after the intro, once the page is shown, any page transition is over and the page is idle:
+    // fetching, decoding and uploading them is the heaviest thing the page does. A page prepared unseen (on hover) never
+    // fetches them: they are megabytes, and a few hovers would crowd out the page actually clicked
+    const shown = () => new Promise((r) => (document.prerendering ? document.addEventListener('prerenderingchange', r, { once: true }) : r()));
+    if (LOOK.turn > 0 && !POSTER && !STILL && HAS_TURN) Promise.resolve(window.__introDone).then(shown)
+      .then(() => new Promise((r) => (window.__quiet ? window.__quiet(r) : r())))
       .then(() => new Promise((r) => (window.requestIdleCallback ? requestIdleCallback(r, { timeout: 3000 }) : setTimeout(r, 200)))).then(loadTurn);
     report();
     // test hook: ?lose loses the context 3 s in (?lose=hold keeps it lost) to check the recovery

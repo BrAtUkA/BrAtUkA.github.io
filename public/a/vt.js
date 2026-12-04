@@ -99,9 +99,11 @@
   // Where the browser doesn't prerender (other browsers, Chrome's limits, Save-Data aside): on hover or press, the
   // destination's first pictures are fetched and decoded, so they are in the cache when its page draws and nothing
   // loads in the middle of the transition.
-  const warmed = new Set();
+  // (Not in a browser that prerenders: the page itself is being prepared, pictures and all, and a second set of the
+  // same requests would only compete with it, and be cut off half-way by the click.)
+  const warmed = new Set(), prerenders = !!(HTMLScriptElement.supports && HTMLScriptElement.supports('speculationrules'));
   function warm(a) {
-    if (!a || a.target === '_blank' || a.hasAttribute('download') || (navigator.connection && navigator.connection.saveData)) return;
+    if (!a || prerenders || a.target === '_blank' || a.hasAttribute('download') || (navigator.connection && navigator.connection.saveData)) return;
     let u; try { u = new URL(a.href, location.href); } catch (e) { return; }
     if (u.origin !== location.origin || /^\/a\//.test(u.pathname) || /\.[a-z0-9]{2,5}$/i.test(u.pathname) || u.pathname === location.pathname || warmed.has(u.pathname)) return;
     warmed.add(u.pathname);
@@ -372,7 +374,9 @@
       // the arriving page's own picture when it is already loaded (a page prepared for the click, or back from the
       // cache): nothing to swap now or later; otherwise the old page's, until the page is quiet
       const im = imgOf(el), vv = info.vt != null && el.querySelector && el.querySelector('video');
-      if (im && info.src && (!(im.complete && im.naturalWidth) || (vv && !vv.classList.contains('on')))) handoff(im, info.src);
+      if (im && info.src && (!(im.complete && im.naturalWidth) || (vv && !vv.classList.contains('on')))) {
+        const ov = handoff(im, info.src); ready.set(k, ov.decode ? ov.decode().catch(() => {}) : Promise.resolve());   // the hand-over waits for the layer
+      }
       if (info.vt != null) {
         const v = el.querySelector && el.querySelector('video');
         if (v && v.dataset.ok) {
@@ -444,32 +448,25 @@
   }
 
   // the moving picture shows the image the old page had already decoded; responsive images come back afterwards
+  // The old page's picture, laid over the arriving tile until the tile's own picture is in: the tile's own file is
+  // never touched (swapping its source cancelled a download under way, and the same file was then fetched again).
+  // The layer sits under a loop's video, so a loop plays over it; it goes once the tile's picture is decoded and the
+  // page is quiet, with a short fade (the two are the same picture, the tile's own possibly sharper).
   function handoff(im, src) {
-    const pic = im.parentElement, srcs = pic && pic.tagName === 'PICTURE' ? $$('source', pic) : [];
-    const saved = { ss: im.getAttribute('srcset'), srcs: srcs.map((s) => s.getAttribute('srcset')) };
-    srcs.forEach((s) => s.removeAttribute('srcset')); im.removeAttribute('srcset');
-    // shown at once (no fade-in: it is the picture the old page was already showing), over the tile's unblurred
-    // placeholder (a/media.css .pre), so the tile is never empty while it decodes; the decode never holds a frame
-    const t = im.closest('.m'); if (t) t.classList.add('pre');
-    im.loading = 'eager'; im.decoding = 'async'; im.src = src; im.classList.add('ld');
-    // the sharper file for this screen is loaded and decoded off the page first, then swapped in (swapping straight away
-    // blanked the picture until the new file arrived)
-    const back = () => {
+    const t = im.closest('.m'), host = im.parentElement && im.parentElement.tagName === 'PICTURE' ? im.parentElement : im;
+    const ov = new Image(); ov.alt = ''; ov.decoding = 'async'; ov.className = 'vt-hand'; ov.src = src;
+    ov.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block;pointer-events:none;transition:opacity .2s ease';
+    host.after(ov);
+    if (t) t.classList.add('pre');   // the tile's picture appears without its first-load fade, under the layer
+    const off = () => window.__quiet(() => {
       window.__heavy('sharper picture');
-      const put = () => { srcs.forEach((s, i) => saved.srcs[i] && s.setAttribute('srcset', saved.srcs[i])); if (saved.ss) im.setAttribute('srcset', saved.ss); };
-      try {
-        const c = (pic && pic.tagName === 'PICTURE' ? pic : im).cloneNode(true), ci = c.tagName === 'IMG' ? c : c.querySelector('img');
-        $$('source', c).forEach((s, i) => saved.srcs[i] && s.setAttribute('srcset', saved.srcs[i])); if (saved.ss) ci.setAttribute('srcset', saved.ss);
-        ci.removeAttribute('loading'); ci.style.cssText = 'position:fixed;left:-9999px;top:0;width:' + (im.clientWidth || 1) + 'px;opacity:0;pointer-events:none';
-        document.body.appendChild(c);
-        const go = () => { put(); requestAnimationFrame(() => requestAnimationFrame(() => c.remove())); };
-        (ci.decode ? ci.decode() : Promise.resolve()).then(go, go);
-      } catch (e) { put(); }
-    };
-    // a loop's frame stays until the loop itself is playing over it (else the poster would flash in between)
-    const v = src.startsWith('data:') && im.closest('.m') && im.closest('.m').querySelector('video');
-    if (v) v.addEventListener('playing', () => setTimeout(() => window.__quiet(back), 800), { once: true });
-    else window.__quiet(() => setTimeout(back, 400));
+      ov.style.opacity = '0'; setTimeout(() => ov.remove(), 260);
+    });
+    const v = t && t.querySelector('video');
+    const mine = () => (im.decode ? im.decode() : Promise.resolve()).then(off, off);
+    if (v && src.startsWith('data:')) v.addEventListener('playing', () => setTimeout(off, 800), { once: true });   // a loop's frame stays until the loop plays over it
+    else if (im.complete && im.naturalWidth) mine(); else { im.addEventListener('load', mine, { once: true }); im.addEventListener('error', off, { once: true }); }
+    return ov;
   }
 
   const ORDER = ['home', 'projects', 'proj', 'renders', 'gallery'];
