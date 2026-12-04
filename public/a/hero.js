@@ -114,7 +114,6 @@
   if (flags.get('gl') === 'off') { fallback('turned off with ?gl=off'); return; }   // testing: the picture fallback
   // Arriving through a page transition (and not already prerendered): creating the GPU context is kept off the new
   // page's first frame, so it never holds the page (and the transition) back. Otherwise it is set up straight away.
-  let fadeIn = false;
   const boot = () => {
   if (window.__heavy) window.__heavy('glass set-up');
   const tb = performance.now();
@@ -132,8 +131,11 @@
     const renderer = String(gl.getParameter(dbgInfo ? dbgInfo.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
     diag.renderer = renderer;
     const soft = /swiftshader|llvmpipe|softpipe|software|basic render/i.test(renderer);
-    try { if (!POSTER) localStorage.setItem('gfx', soft ? 'soft' : 'gpu'); } catch (e) { /* a/vt.js then animates as usual */ }   // page changes are instant on such machines (a/vt.js)
-    if (!POSTER && flags.get('gl') !== 'force' && soft) {   // one frame is fine on the CPU; animating is not
+    // ?gl=force (testing, kept for the tab): the live glass and page transitions even on software graphics
+    let force = flags.get('gl') === 'force';
+    try { if (force) sessionStorage.setItem('glforce', '1'); force = force || sessionStorage.getItem('glforce') === '1'; } catch (e) {}
+    try { if (!POSTER) localStorage.setItem('gfx', soft && !force ? 'soft' : 'gpu'); } catch (e) { /* a/vt.js then animates as usual */ }   // page changes are instant on such machines (a/vt.js)
+    if (!POSTER && !force && soft) {   // one frame is fine on the CPU; animating is not
       STILL = true; diag.mode = 'still (one frame, not animated)'; diag.why.push('software graphics: ' + renderer);
     }
   } catch (e) { /* if the renderer can't be read, keep the live hero */ }
@@ -276,7 +278,8 @@ void main() {
 
   /* quality tiers: once a tier proves too slow it is never used again */
   const TIERS = [{ dpr: 2 }, { dpr: 1.5 }, { dpr: 1.25 }, { dpr: 1 }];   // never below 1: thin edges need real pixels
-  const FORCED = flags.has('tier') ? Math.max(0, Math.min(3, +flags.get('tier') | 0)) : -1;
+  let FORCED = flags.has('tier') ? Math.max(0, Math.min(3, +flags.get('tier') | 0)) : -1;
+  try { if (FORCED < 0 && sessionStorage.getItem('glforce') === '1') FORCED = 3; } catch (e) {}   // the ?gl=force test mode: the cheapest tier
   let tier = FORCED >= 0 ? FORCED : (POSTER || STILL ? 0 : 1), ceiling = 0;
 
   const PLATE = { k: +hero.dataset.k || 1.0105, dx: +(hero.dataset.dx || .0011), dy: +(hero.dataset.dy || .0004) };                  // plate box vs the B inside it (from turn2/encode.py)
@@ -376,8 +379,6 @@ void main() {
   function draw(s) {
     if (!drew) {
       drew = true;
-      // an arriving page: the live glass fades in over its still picture, which then goes
-      if (fadeIn) { cv.classList.add('fade-in'); cv.addEventListener('animationend', () => { const s = hero.querySelector('.still'); if (s && cv.parentNode) s.remove(); }, { once: true }); }
     }
     if (DEBUG) { window.__frame = s.frame; window.__turn = { n: TURN.n, ready: TURN.ready, use: TURN.use, gyro: gyroOn, seen, tx }; }   // tests read the turn
     gl.uniform1i(U.uPlate, 0); gl.uniform1i(U.uRefr, 1);
@@ -499,12 +500,15 @@ void main() {
         gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true); gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
         const t = performance.now();
         do { gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, i, w0, h0, 1, gl.RGBA, gl.UNSIGNED_BYTE, ims[i]); i++; } while (i < ims.length && performance.now() - t < 4);
-        if (i < ims.length) { requestAnimationFrame(slice); return; }
+        if (i < ims.length) { next(); return; }
         if (small) gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
         TURN.aspect = w0 / h0; TURN.ready = true;
       };
+      // one slice per frame (on a timer while the page is prepared unseen: it draws no frames then), and none while a
+      // page transition runs (an upload then would hold the graphics chip mid-transition)
+      const next = () => { if (document.prerendering) setTimeout(slice, 16); else if (window.__busy && window.__busy()) window.__quiet(() => requestAnimationFrame(slice)); else requestAnimationFrame(slice); };
       if (window.__heavy) window.__heavy('turn frames upload');
-      requestAnimationFrame(slice);
+      next();
   }
   function loadTurn() {                                   // turntable frames load after the hero is up, into one texture array
     pickRange(WIDE);
@@ -543,22 +547,18 @@ void main() {
     // the turn frames come after any page transition and after the intro, once the page is idle: fetching, decoding and
     // uploading 65 pictures is the heaviest thing the page does, and it must never land on the first impression
     if (LOOK.turn > 0 && !POSTER && !STILL && HAS_TURN) Promise.resolve(window.__introDone)
-      .then(() => new Promise((r) => (window.__quiet ? window.__quiet(r) : r())))
       .then(() => new Promise((r) => (window.requestIdleCallback ? requestIdleCallback(r, { timeout: 3000 }) : setTimeout(r, 200)))).then(loadTurn);
     report();
     // test hook: ?lose loses the context 3 s in (?lose=hold keeps it lost) to check the recovery
     if (flags.has('lose')) { const ext = gl.getExtension('WEBGL_lose_context'); setTimeout(() => { ext.loseContext(); if (flags.get('lose') !== 'hold') setTimeout(() => ext.restoreContext(), 800); }, 3000); }
     if (POSTER || STILL) { t0 -= 10000; st.gate = 0; lastAct = performance.now(); const s0 = state(performance.now(), 0); s0.gx += +(flags.get('gx') || 0); draw(s0); if (POSTER) window.__posterReady = true; return; }
+    // a page prepared unseen (prerendered for the next click): its first frame is drawn now, so everything the GPU
+    // needs for it (context, shaders, textures) is done before anyone sees the page, and the glass is simply there
+    if (document.prerendering) { draw(state(performance.now(), 0)); if (window.__plog) window.__plog('  glass drawn while prerendering'); }
     start();
   }).catch((e) => fallback('the hero images did not load: ' + (e && e.type || e)));
   };
-  // Arriving from another page of the site (or prepared unseen for the next click, which is the same): the still
-  // picture of the glass at once (an ordinary image), and the live glass once the transition is over and the page is
-  // quiet (a/vt.js __quiet), fading in over it. Setting up the GPU context, compiling and uploading in the middle of a
-  // transition is what made it stop for a tenth of a second. A plain visit sets it up straight away, as before.
-  const arriving = !POSTER && !reduce && 'onpagereveal' in window && !!window.__quiet && (document.prerendering || (() => {
-    try { const f = navigation.activation && navigation.activation.from; return !!f && new URL(f.url).origin === location.origin; } catch (e) { return false; } })());
-  if (!arriving) { boot(); return; }
-  fadeIn = true; showStill();
-  window.__quiet(boot);
+  // set up at once, on every page: on a page prepared for the next click this happens before it is seen (above); on
+  // any other, as the page loads
+  boot();
 })();

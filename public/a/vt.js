@@ -34,7 +34,7 @@
   };
   const idle = (fn) => (window.requestIdleCallback ? requestIdleCallback(fn, { timeout: 400 }) : setTimeout(fn, 120));
   // ?perf: heavy work that starts is logged, and flagged if it lands inside a transition (it must not)
-  window.__heavy = (what) => { if (window.__plog) window.__plog(`  start: ${what}${busy ? ' DURING TRANSITION' : ''}`); };
+  window.__heavy = (what) => { if (window.__plog) window.__plog(`  start: ${what}${busy && !document.prerendering ? ' DURING TRANSITION' : ''}`); };
   // Arriving from another page of the site: the first frame waits until the pieces a transition needs are parsed (the
   // home page whole, a full page's first 36 tiles), so the transition finds them laid out. Only then: a fresh visit
   // paints as soon as it can.
@@ -56,8 +56,11 @@
   // Copy button. Nothing of this runs without the flag. ──
   let PERF = false;
   try { if (/[?&]perf\b/.test(location.search)) sessionStorage.setItem('perf', '1'); PERF = sessionStorage.getItem('perf') === '1'; } catch (e) { /* no storage */ }
-  const plog = window.__plog = (msg) => { if (!PERF) return; try {
-    const a = JSON.parse(sessionStorage.getItem('perf-log') || '[]'); a.push([Date.now(), msg]); sessionStorage.setItem('perf-log', JSON.stringify(a.slice(-500))); } catch (e) {} };
+  // (a page prepared unseen has its own copy of sessionStorage, dropped when it is shown: its lines wait in memory)
+  const held = [];
+  const plog = window.__plog = (msg) => { if (!PERF) return; if (document.prerendering) { held.push([Date.now(), msg + ' (prepared unseen)']); return; } try {
+    const a = JSON.parse(sessionStorage.getItem('perf-log') || '[]'); a.push(...held.splice(0), [Date.now(), msg]); sessionStorage.setItem('perf-log', JSON.stringify(a.slice(-500))); } catch (e) {} };
+  document.addEventListener('prerenderingchange', () => { if (held.length) plog('page shown'); });
   if (PERF) {
     const ps = document.createElement('script'); ps.src = new URL('perf.js', document.currentScript.src).href; ps.async = true; document.head.appendChild(ps);
     const path = (u) => { try { return new URL(u, location.href).pathname; } catch (e) { return '?'; } };
@@ -87,6 +90,10 @@
         prefetch: [{ where: site, eagerness: 'moderate' }],
         prerender: [{ where: site, eagerness: 'moderate' }] });
       document.head.appendChild(sr);
+      // Chrome prepares each link once per set of rules: back on this page from the cache (See all, Back, See all
+      // again), the set is renewed, or the second visit would arrive unprepared
+      let cur = sr;
+      addEventListener('pageshow', (e) => { if (!e.persisted) return; const n = document.createElement('script'); n.type = 'speculationrules'; n.textContent = cur.textContent; cur.remove(); setTimeout(() => { document.head.appendChild(n); cur = n; }, 100); });   // (removed, then added again a moment later: Chrome sees the set change)
     }
   } catch (e) { /* no prerendering */ }
   // Where the browser doesn't prerender (other browsers, Chrome's limits, Save-Data aside): on hover or press, the
@@ -260,15 +267,16 @@
   const live = (t) => { const v = t.querySelector('video'); return v && v.classList.contains('on') && v.readyState >= 2 && v.videoWidth && seen(t) ? v : null; };
   function grab(t) {
     const v = live(t); if (!v || pre.has(t) || !window.createImageBitmap || !window.OffscreenCanvas) return;
-    v.pause(); const c = crop(v, t, 1200), at = v.currentTime; pre.set(t, null);
+    const c = crop(v, t, 1200), at = v.currentTime; pre.set(t, null);
     createImageBitmap(v, c.sx, c.sy, c.sw, c.sh, { resizeWidth: c.cw, resizeHeight: c.ch, resizeQuality: 'medium' })
       .then((bm) => { const oc = new OffscreenCanvas(c.cw, c.ch); oc.getContext('2d').drawImage(bm, 0, 0); bm.close(); return oc.convertToBlob({ type: 'image/jpeg', quality: .86 }); })
       .then((b) => new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = rej; fr.readAsDataURL(b); }))
       .then((src) => { if (pre.has(t)) pre.set(t, { src, vt: at }); }).catch(() => pre.set(t, null));
   }
   function still(t, info) {
-    const p = pre.get(t); if (p) { info.src = p.src; info.vt = p.vt; return true; }
-    const v = live(t); if (!v) return false;
+    const v = live(t), p = pre.get(t);
+    if (p) { info.src = p.src; info.vt = v ? v.currentTime : p.vt; return true; }   // (the loop played on since the press)
+    if (!v) return false;
     try {
       const c = crop(v, t, 640), cv = document.createElement('canvas'); cv.width = c.cw; cv.height = c.ch;
       cv.getContext('2d').drawImage(v, c.sx, c.sy, c.sw, c.sh, 0, 0, c.cw, c.ch);
@@ -283,12 +291,8 @@
       : (here.k === 'renders' || here.k === 'gallery') && there.k === 'home' ? $$('main .wall .m') : [];
     const held = tiles.filter((t) => live(t)).slice(0, 3); if (!held.length) return;
     held.forEach(grab);
-    // no navigation after all (dragged off, cancelled): play on
-    setTimeout(() => {
-      if (document.visibilityState !== 'visible' || html.classList.contains('vt')) return;
-      held.forEach((t) => { const v = t.querySelector('video'); if (v && v.paused) v.play().catch(() => {}); });
-      pre.clear();
-    }, 1600);
+    // no navigation after all (dragged off, cancelled): the frames are dropped
+    setTimeout(() => { if (document.visibilityState === 'visible' && !html.classList.contains('vt')) pre.clear(); }, 1600);
   }, { passive: true, capture: true });
   function leave(here, there) {
     const rec = { from: here, keys: {}, preview: null, head: null };
@@ -363,27 +367,38 @@
     if (dy) scrollTo(0, scrollY + dy);
     if (grid && on(box(grid))) veil(grid, 'in');
     enter.forEach(([n, el]) => { el.style.viewTransitionName = n; el.style.viewTransitionClass = 'vt-enter'; named.push(el); });
-    const matched = new Set();
+    const matched = new Set(); ready.clear();
     for (const [k, info, el] of take) {
-      const im = imgOf(el);
-      if (im && info.src) handoff(im, info.src);
+      // the arriving page's own picture when it is already loaded (a page prepared for the click, or back from the
+      // cache): nothing to swap now or later; otherwise the old page's, until the page is quiet
+      const im = imgOf(el), vv = info.vt != null && el.querySelector && el.querySelector('video');
+      if (im && info.src && (!(im.complete && im.naturalWidth) || (vv && !vv.classList.contains('on')))) handoff(im, info.src);
       if (info.vt != null) {
         const v = el.querySelector && el.querySelector('video');
-        if (v && v.dataset.ok) {        // a page back from the cache, its loop already loaded: hidden, moved to the frame shown, back once playing
-          v.classList.remove('on'); v.pause(); try { v.currentTime = info.vt % (v.duration || 1e9); } catch (e) {}
-          v.addEventListener('playing', () => v.classList.add('on'), { once: true });
+        if (v && v.dataset.ok) {
+          // its loop already loaded (a page prepared for the click, or back from the cache): it simply goes on playing
+          // from where it is (moving it to the old page's frame would stall it while it seeks); the hand-over to it
+          // waits until it is showing (move)
+          if (!v.classList.contains('on')) {
+            // not showing yet (prepared unseen: Chrome loads a page's videos only once it is shown): the tile holds the
+            // old page's frame (above), and the loop starts from it
+            const at = () => { try { v.currentTime = info.vt % (v.duration || 1e9); } catch (e) {} };
+            if (v.readyState >= 1) at(); else v.addEventListener('loadedmetadata', at, { once: true });
+          }
+          if (v.paused) v.play().catch(() => {});
         } else el.dataset.resume = info.vt.toFixed(3);   // a/media.js starts the loop from the frame shown
       }
       name(el, k); matched.add(k);
     }
-    return camera(here, there, matched, rec, new Map(take.map(([k, , , b]) => [k, b])));
+    return camera(here, there, matched, rec, new Map(take.map(([k, , , b]) => [k, b])), new Map(take.map(([k, , el]) => [k, el])));
   }
 
   // The camera (vt.css): the page around the carried pieces pushes in (See all) or pulls out (home again), aimed at
   // the carried block; anything else is a fade through. Here: where it aims, and each carried piece's own timing, by
   // how far it travels (a short way is quick, a long way takes longer, never a slow start), in a small wave from the
   // block's centre. Pieces the old page named but this page could not take leave exactly as the old page does.
-  function camera(here, there, matched, rec, at) {
+  function camera(here, there, matched, rec, at, els) {
+    const mine = (k) => els && els.get(k);
     // aimed at the carried tiles (or, without tiles, every carried piece)
     let carried = [...matched].filter((k) => rec.keys[k] && rec.keys[k].r && at.has(k));
     if (carried.some((k) => k.startsWith('t-'))) carried = carried.filter((k) => k.startsWith('t-') || (rec.from.k !== 'home' && k.startsWith('h-')));
@@ -402,15 +417,29 @@
       const info = rec.keys[k], r = at.get(k); if (!r) return null;
       const [x, y, w, h] = info.r || [r.left, r.top, r.width, r.height];
       const d = Math.hypot(r.left + r.width / 2 - (x + w / 2), r.top + r.height / 2 - (y + h / 2)) + Math.abs(r.width - w) * .5;
-      return { k, from: `matrix(${(w / r.width).toFixed(5)}, 0, 0, ${(h / r.height).toFixed(5)}, ${x.toFixed(2)}, ${y.toFixed(2)})`,
+      return { k, el: mine(k), from: `matrix(${(w / r.width).toFixed(5)}, 0, 0, ${(h / r.height).toFixed(5)}, ${x.toFixed(2)}, ${y.toFixed(2)})`,
         duration: Math.round(Math.min(560, 360 + d * .16)) * k0, delay: Math.round(Math.min(50, Math.hypot(r.left + r.width / 2 - ox, r.top + r.height / 2 - oy) * .05)) * k0 };
     }).filter(Boolean);
   }
   const EASE = 'cubic-bezier(.2, .75, .15, 1)';
+  // each piece hands over from the old page's pixels to its own once its picture is decoded (at most 200 ms in: a
+  // picture that is not ready by then shows its placeholder rather than hold the old one stretched); a text at once
+  const XF = 160, wait = (ms) => new Promise((r) => setTimeout(r, ms)), ready = new Map();
   function move(plan) {
+    const k0 = parseFloat(getComputedStyle(html).getPropertyValue('--vtk')) || 1;
     for (const p of plan) {
-      try { html.animate([{ transform: p.from, offset: 0 }], { pseudoElement: `::view-transition-group(${p.k})`, duration: p.duration, delay: p.delay, easing: EASE, fill: 'backwards' }); }
+      const pe = (n) => `::view-transition-${n}(${p.k})`;
+      try { html.animate([{ transform: p.from, offset: 0 }], { pseudoElement: pe('group'), duration: p.duration, delay: p.delay, easing: EASE, fill: 'backwards' }); }
       catch (e) { /* that piece simply lands */ }
+      const im = p.el && imgOf(p.el), t0 = performance.now();
+      const own = ready.get(p.k) || (im && im.decode ? im.decode().catch(() => {}) : Promise.resolve());
+      Promise.race([own, wait(200)]).then(() => {
+        const dl = Math.max(0, 50 * k0 - (performance.now() - t0));
+        try {
+          html.animate([{ opacity: 1 }, { opacity: 0 }], { pseudoElement: pe('old'), duration: XF * k0, delay: dl, easing: 'cubic-bezier(.3, 0, .7, 1)', fill: 'forwards' });
+          html.animate([{ opacity: 0 }, { opacity: 1 }], { pseudoElement: pe('new'), duration: XF * k0, delay: dl, easing: 'cubic-bezier(.3, 0, .7, 1)', fill: 'forwards' });
+        } catch (e) { /* the transition is over: the page is there */ }
+      });
     }
   }
 
@@ -473,7 +502,7 @@
     let n = 0, t0 = 0, watching = true; const tick = (t) => { if (!watching) return; if (!t0) t0 = t; n++; requestAnimationFrame(tick); };
     e.viewTransition.ready.then(() => requestAnimationFrame(tick), () => {});
     e.viewTransition.finished.finally(() => { watching = false; const ms = performance.now() - (t0 || performance.now()), k = parseFloat(getComputedStyle(html).getPropertyValue('--vtk')) || 1;
-      if (t0 && k === 1 && ms > 300 && ms < 2500 && document.visibilityState === 'visible' && n / (ms / 1000) < 20) { try { sessionStorage.setItem('vt-plain', '1'); } catch (er) {} } });
+      if (t0 && k === 1 && ms > 300 && ms < 2500 && document.visibilityState === 'visible' && n / (ms / 1000) < 20) { try { if (sessionStorage.getItem('glforce') !== '1') sessionStorage.setItem('vt-plain', '1'); } catch (er) {} } });   // (not in the ?gl=force test mode)
     html.classList.add('vt');
     const act = navigation.activation, from = act && act.from;
     if (from && from.url) {

@@ -55,33 +55,49 @@
     v.innerHTML = SRC(b, t);
     // carried in from the other page mid-loop (a/vt.js): carry on from the frame the tile is showing
     if (t.dataset.resume) { const at = +t.dataset.resume; delete t.dataset.resume; v.addEventListener('loadedmetadata', () => { try { v.currentTime = at % (v.duration || 1e9); } catch (e) {} }, {once: true}); }
+    // shown once playing, with a soft fade
     v.addEventListener('playing', () => v.classList.add('on'), {once: true});
+    if (window.__plog) v.addEventListener('loadeddata', () => window.__plog(`  loop frame ready: ${(t.dataset.v || '').split('/').pop()}`), {once: true});
+    if (window.__plog) v.addEventListener('playing', () => window.__plog(`  loop plays: ${(t.dataset.v || '').split('/').pop()} at ${Math.round(performance.now() - ((performance.getEntriesByType('navigation')[0] || {}).activationStart || 0))} ms`), {once: true});
+    // prepared unseen, Chrome holds a page's videos until it is shown: the file is fetched now, so it plays from the
+    // cache the moment the page appears
+    if (document.prerendering) { const s = [...v.querySelectorAll('source')].find(x => v.canPlayType(x.type)); if (s) fetch(s.src, {priority: 'low'}).then(r => r.arrayBuffer()).catch(() => {}); }
     v.load(); return v;
   }
   let lastStart = -1e9, later = 0;
-  // while a page transition runs (a/vt.js __busy), loops that play go on and none starts: starting a video decoder is
-  // heavy work, and it waits until the page is quiet; then they start one at a time
-  addEventListener('vt:quiet', () => { lastStart = -1e9; schedule(); });
+  // The page being shown (its load, its arrival from another page, prepared or not, its return from the cache): the
+  // loops in view are simply playing, all of them, as the page appears (a page prepared unseen loads them first; they
+  // play the moment it is shown). Loops scrolled into view start one at a time.
+  let burst = true;
+  addEventListener('pageshow', () => { burst = true; schedule(); });
+  document.addEventListener('prerenderingchange', () => { burst = true; schedule(); });
   function schedule() {
-    if (!loops.length || !picked || (window.__busy && window.__busy())) return;
+    if (!loops.length || !picked) return;
     const mid = innerHeight / 2;
-    const want = loops.filter(t => !t.hidden && (ratio.get(t) || 0) >= .25 && !reduce && !document.hidden && !viewing)
+    const want = loops.filter(t => !t.hidden && (ratio.get(t) || 0) >= .25 && !reduce && (!document.hidden || document.prerendering) && !viewing)
       .map(t => { const r = t.getBoundingClientRect(); return [Math.abs(r.top + r.height / 2 - mid), t]; })
       .sort((a, b) => a[0] - b[0]).slice(0, MAX).map(x => x[1]);
     for (const t of loops) { const v = t.querySelector('video'); if (v && !want.includes(t) && !v.paused && !v.dataset.keep) v.pause(); }
-    // loops start (or resume) one every 250 ms, nearest the middle first: several video decoders waking at once is
-    // what makes a weaker machine stutter
+    // as the page is shown, every loop in view at once; after that (scrolling) one every 250 ms, nearest the middle
+    // first (several video decoders waking at once on scroll made weaker machines stutter)
     for (const t of want) {
       const v = t.querySelector('video'); if (!v || !v.paused) continue;
-      if (performance.now() - lastStart < 250) { clearTimeout(later); later = setTimeout(schedule, 260); break; }
-      lastStart = performance.now(); if (window.__heavy && !v.dataset.ok) window.__heavy('loop'); attach(t); v.play().catch(() => {});
+      if (!burst && performance.now() - lastStart < 250) { clearTimeout(later); later = setTimeout(schedule, 260); break; }
+      lastStart = performance.now(); attach(t); v.play().catch(() => {});   // (prepared unseen: Chrome holds playback until the page is shown)
     }
+    if (want.length && !document.prerendering) burst = false;
   }
   if (loops.length && 'IntersectionObserver' in window) {
     const io = new IntersectionObserver(es => { es.forEach(e => ratio.set(e.target, e.intersectionRatio)); schedule(); }, {threshold: [0, .25, .5, .75]});
     loops.forEach(t => io.observe(t));
     let raf = 0; addEventListener('scroll', () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; schedule(); }); }, {passive: true});
     document.addEventListener('visibilitychange', schedule);
+    // prepared unseen (prerendered for the next click): no frames are drawn, so no intersections are reported; the
+    // loops in view are found from the layout, and loaded before the page is shown
+    if (document.prerendering) addEventListener('load', () => {
+      for (const t of loops) { const r = t.getBoundingClientRect(), vis = Math.max(0, Math.min(r.bottom, innerHeight) - Math.max(r.top, 0)); ratio.set(t, r.height ? vis / r.height : 0); }
+      schedule();
+    });
   }
 
   // ── wall: the organic bento from the home page, repeating down the page. Each visible tile gets its place in the
