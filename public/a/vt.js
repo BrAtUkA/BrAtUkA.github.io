@@ -247,17 +247,22 @@
       info.src = cv.toDataURL('image/jpeg', .82); info.vt = v.currentTime; return true;
     } catch (e) { return false; }
   }
-  // "See all" answers the press at once: the preview begins to come forward (vt.css .vt-press) while the next page is
-  // made ready, and the transition carries on from exactly that state. Undone if no navigation follows.
+  // "See all" answers the press at once: everything but that section dims a little (vt.css .vt-pressing), and the
+  // transition carries on the same way, fading the old page out. Nothing moves before the camera does: a press that
+  // moved the preview had the camera start against it, a change of direction and speed. Undone if no navigation follows.
   let pressT = 0;
-  const unpress = () => { clearTimeout(pressT); $$('.vt-press').forEach((el) => el.classList.remove('vt-press')); };
-  addEventListener('pageshow', unpress);
+  const unpress = (now) => {
+    clearTimeout(pressT); if (!html.classList.contains('vt-pressing')) return;
+    if (now === true) { html.classList.add('vt-np'); requestAnimationFrame(() => requestAnimationFrame(() => html.classList.remove('vt-np'))); }   // a page back from the cache: as it was, at once
+    html.classList.remove('vt-pressing'); $$('.vt-press').forEach((el) => el.classList.remove('vt-press'));
+  };
+  addEventListener('pageshow', () => unpress(true));
   addEventListener('pointerdown', (e) => {
     const a = e.target && e.target.closest && e.target.closest('a[href]'); if (!a || e.button || e.ctrlKey || e.metaKey || e.shiftKey) return;
     const h = page(location.href), t = page(a.href);
     if (h.k === 'home' && (t.k === 'renders' || t.k === 'gallery')) {
-      const g = $((t.k === 'renders' ? '#art' : '#gallery') + ' .preview .grid');
-      if (g && seen(g)) { g.classList.add('vt-press'); clearTimeout(pressT); pressT = setTimeout(() => { if (document.visibilityState === 'visible' && !html.classList.contains('vt')) unpress(); }, 1400); }
+      const sec = document.querySelector(t.k === 'renders' ? '#art' : '#gallery'), g = sec && sec.querySelector('.preview .grid');
+      if (g && seen(g)) { sec.classList.add('vt-press'); html.classList.add('vt-pressing'); clearTimeout(pressT); pressT = setTimeout(() => { if (document.visibilityState === 'visible') unpress(); }, 1400); }
     }
   }, { passive: true, capture: true });
   addEventListener('pointercancel', unpress);
