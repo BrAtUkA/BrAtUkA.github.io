@@ -323,8 +323,9 @@ void main() {
     const damp = (c, g, tau) => g + (c - g) * Math.exp(-dt / tau);
     // fixed small sub-steps keep the springs stable on slow frames
     for (let k = 0, n = Math.max(1, Math.ceil(dt / .008)), h = dt / n; k < n; k++) {
-      [st.mx, st.vx] = spring(st.mx, st.vx, seen ? tx : B0.x / W, 5.2, h);
-      [st.my, st.vy] = spring(st.my, st.vy, ty, 5.2, h);
+      // the B follows the pointer on a stiffer spring than before (about 0.4 s to settle, no overshoot): 5.2 felt laggy
+      [st.mx, st.vx] = spring(st.mx, st.vx, seen ? tx : B0.x / W, gyroOn ? 6.5 : 9, h);
+      [st.my, st.vy] = spring(st.my, st.vy, ty, gyroOn ? 6.5 : 9, h);
       [st.scroll, st.sv] = spring(st.scroll, st.sv, Math.min(H, Math.max(0, window.scrollY)), 9, h);
     }
     const bN = B0.x / W;                                  // the B across the hero, 0..1: the light is set around it
@@ -412,15 +413,18 @@ void main() {
   // neutral, and that slowly re-centres (about 4 s) so a new grip doesn't stick. About 12 degrees of tilt is a full swing.
   const IOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
   const GYRO = !POSTER && !STILL && !reduce && !IOS && matchMedia('(pointer:coarse)').matches && 'DeviceOrientationEvent' in window;
-  let gyroOn = false, gBase = null, gLast = 0, gPrev = [0, 0];
+  let gyroOn = false, gBase = null, gS = [0, 0], gLast = 0, gPrev = [0, 0];
   const onTilt = (e) => {
     if (e.beta == null || e.gamma == null) return;
     const ang = (screen.orientation && screen.orientation.angle) || 0;            // landscape swaps the axes
     const gx = ang === 90 ? e.beta : ang === 270 ? -e.beta : e.gamma, gy = ang === 90 ? -e.gamma : ang === 270 ? e.gamma : e.beta;
     const now = performance.now(), dt = gLast ? Math.min(.25, (now - gLast) / 1000) : 0; gLast = now;
-    if (!gBase) gBase = [gx, gy];
-    gBase[0] += (gx - gBase[0]) * dt / 4; gBase[1] += (gy - gBase[1]) * dt / 4;
-    const d = Math.max(-1, Math.min(1, (gx - gBase[0]) / 12)), dy = Math.max(-1, Math.min(1, (gy - gBase[1]) / 12));
+    if (!gBase) { gBase = [gx, gy]; gS = [gx, gy]; }
+    // the sensor is smoothed first (hand tremor), and the rest pose re-centres slowly (12 s), so holding the phone
+    // tilted keeps the B turned instead of letting it creep back; 15 degrees of tilt is the full turn
+    const k = 1 - Math.exp(-dt / .09); gS[0] += (gx - gS[0]) * k; gS[1] += (gy - gS[1]) * k;
+    gBase[0] += (gS[0] - gBase[0]) * dt / 12; gBase[1] += (gS[1] - gBase[1]) * dt / 12;
+    const d = Math.max(-1, Math.min(1, (gS[0] - gBase[0]) / 15)), dy = Math.max(-1, Math.min(1, (gS[1] - gBase[1]) / 15));
     const bN = B0.x / Math.max(1, W);
     seen = true; tx = clamp01(bN + d * (d < 0 ? bN : 1 - bN)); ty = clamp01(.5 + dy * .5);
     if (Math.abs(gx - gPrev[0]) + Math.abs(gy - gPrev[1]) > .4) { lastAct = now; gPrev = [gx, gy]; }   // hand tremor alone doesn't count as activity
