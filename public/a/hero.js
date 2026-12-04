@@ -385,6 +385,10 @@ void main() {
   function setTier(n, now) { tier = n; lastChange = now; goodSince = 0; layout(); }
   function frame(now) {
     if (!running) return;
+    // during a page transition the glass holds its last frame: it is part of the moving page, half a second of its slow
+    // drift is not missed, and the graphics chip is left to the transition (on built-in graphics, drawing both made
+    // Back stutter). The frames are not counted either, so a transition never lowers the glass's quality tier.
+    if (drew && document.documentElement.classList.contains('vt')) { last = 0; win = 0; winN = 0; winStart = now; raf = requestAnimationFrame(frame); return; }
     const dt = Math.min(.05, last ? (now - last) / 1000 : 1 / 60); last = now;
     draw(state(now, dt));
     win += dt * 1000; winN++;

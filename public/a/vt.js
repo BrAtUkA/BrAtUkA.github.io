@@ -426,7 +426,8 @@
       arrive(here, there, trav);
       types(there, here, trav).forEach((t) => e.viewTransition.types.add(t));
     }
-    e.viewTransition.finished.finally(() => { clear(); html.classList.remove('vt'); done(); });
+    dispatchEvent(new Event('vt:start'));                                       // a/media.js holds its loops
+    e.viewTransition.finished.finally(() => { clear(); html.classList.remove('vt'); done(); dispatchEvent(new Event('vt:end')); });
   });
   addEventListener('pageshow', (e) => { if (e.persisted) { clear(); html.classList.remove('vt'); } });   // back from the bfcache
 })();

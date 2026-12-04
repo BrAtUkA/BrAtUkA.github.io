@@ -55,21 +55,24 @@
     v.load(); return v;
   }
   let lastStart = -1e9, later = 0;
+  // a page transition: the loops hold the frame they show (a page back from the cache resumes them all at once otherwise,
+  // with the transition, which made Back stutter on built-in graphics); afterwards they start again one at a time
+  let moving = false;
+  addEventListener('vt:start', () => { moving = true; for (const t of loops) { const v = t.querySelector('video'); if (v && !v.paused && !v.dataset.keep) v.pause(); } });
+  addEventListener('vt:end', () => { moving = false; lastStart = -1e9; schedule(); });
   function schedule() {
-    if (!loops.length || !picked) return;
+    if (!loops.length || !picked || moving) return;
     const mid = innerHeight / 2;
     const want = loops.filter(t => !t.hidden && (ratio.get(t) || 0) >= .25 && !reduce && !document.hidden && !viewing)
       .map(t => { const r = t.getBoundingClientRect(); return [Math.abs(r.top + r.height / 2 - mid), t]; })
       .sort((a, b) => a[0] - b[0]).slice(0, MAX).map(x => x[1]);
     for (const t of loops) { const v = t.querySelector('video'); if (v && !want.includes(t) && !v.paused && !v.dataset.keep) v.pause(); }
-    // a loop that has never played starts its decoder: one such start every 250 ms, nearest the middle first
-    let started = false;
+    // loops start (or resume) one every 250 ms, nearest the middle first: several video decoders waking at once is
+    // what makes a weaker machine stutter
     for (const t of want) {
       const v = t.querySelector('video'); if (!v || !v.paused) continue;
-      const fresh = !v.dataset.ok;
-      if (fresh && (started || performance.now() - lastStart < 250)) { clearTimeout(later); later = setTimeout(schedule, 260); continue; }
-      if (fresh) { started = true; lastStart = performance.now(); }
-      attach(t); v.play().catch(() => {});
+      if (performance.now() - lastStart < 250) { clearTimeout(later); later = setTimeout(schedule, 260); break; }
+      lastStart = performance.now(); attach(t); v.play().catch(() => {});
     }
   }
   if (loops.length && 'IntersectionObserver' in window) {
