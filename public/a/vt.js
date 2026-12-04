@@ -246,6 +246,20 @@
       info.src = cv.toDataURL('image/jpeg', .82); info.vt = v.currentTime; return true;
     } catch (e) { return false; }
   }
+  // "See all" answers the press at once: the preview begins to come forward (vt.css .vt-press) while the next page is
+  // made ready, and the transition carries on from exactly that state. Undone if no navigation follows.
+  let pressT = 0;
+  const unpress = () => { clearTimeout(pressT); $$('.vt-press').forEach((el) => el.classList.remove('vt-press')); };
+  addEventListener('pageshow', unpress);
+  addEventListener('pointerdown', (e) => {
+    const a = e.target && e.target.closest && e.target.closest('a[href]'); if (!a || e.button || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    const h = page(location.href), t = page(a.href);
+    if (h.k === 'home' && (t.k === 'renders' || t.k === 'gallery')) {
+      const g = $((t.k === 'renders' ? '#art' : '#gallery') + ' .preview .grid');
+      if (g && seen(g)) { g.classList.add('vt-press'); clearTimeout(pressT); pressT = setTimeout(() => { if (document.visibilityState === 'visible' && !html.classList.contains('vt')) unpress(); }, 1400); }
+    }
+  }, { passive: true, capture: true });
+  addEventListener('pointercancel', unpress);
   // pressing a link to a page that takes tiles: hold the loops that would be carried
   addEventListener('pointerdown', (e) => {
     const a = e.target && e.target.closest && e.target.closest('a[href]'); if (!a || e.button) return;
@@ -313,17 +327,21 @@
       [['vt-lede', $('.hero.sub .intro p')], ['vt-games', $('.hero.sub > .games')]].forEach(([n, el]) => {
         if (!el || !seen(el)) return; el.style.viewTransitionName = n; el.style.viewTransitionClass = 'vt-enter'; named.push(el); });
     }
-    const mine = slots(here), matched = new Set();
+    // reads first (positions, shapes, line counts, the preview's edge), then the writes: interleaving them made the
+    // browser lay the page out again for every tile, on the first frame of the transition
+    const mine = slots(here), matched = new Set(), take = [];
     for (const [k, info] of Object.entries(rec.keys)) {
       const el = mine.get(k);
       // a tile may land just off screen when it grows into the wall (it slides out of view); coming home it must land
       // on screen, or it is not carried
-      if (!el || !(k.startsWith('t-') && here.k !== 'home' ? near(el) : seen(el)) || named.length > 40) continue;
+      if (!el || !(k.startsWith('t-') && here.k !== 'home' ? near(el) : seen(el)) || take.length > 40) continue;
       if (isText(k) && (norm(el.textContent) !== info.text || lines(el) !== info.lines)) continue;   // would not match: leaves with the page
       const r = el.getBoundingClientRect();
       if (info.ar && Math.abs(r.width / r.height / info.ar - 1) > .03) continue;                       // not the same shape: it would stretch
       // the edge it wore (expand) or will wear (collapse)
-      const edge = k.startsWith('t-') ? (here.k === 'home' ? edgeOf(el) : info.edge) : null;
+      take.push([k, info, el, k.startsWith('t-') ? (here.k === 'home' ? edgeOf(el) : info.edge) : null, r]);
+    }
+    for (const [k, info, el, edge] of take) {
       const im = imgOf(el);
       if (im && info.src) handoff(im, info.src);
       if (info.vt != null) {
@@ -335,16 +353,16 @@
       }
       name(el, k, edge); matched.add(k);
     }
-    camera(here, there, matched, rec);
+    camera(here, there, matched, rec, new Map(take.map(([k, , , , r]) => [k, r])));
   }
 
   // The camera (vt.css): the page around the carried pieces pushes in (See all) or pulls out (home again), aimed at
   // the carried block; anything else is a fade through. Here: where it aims, and each carried piece's own timing, by
   // how far it travels (a short way is quick, a long way takes longer, never a slow start), in a small wave from the
   // block's centre. Pieces the old page named but this page could not take leave exactly as the old page does.
-  function camera(here, there, matched, rec) {
-    const mine = slots(here), carried = [...matched].filter((k) => rec.keys[k] && rec.keys[k].r);
-    const rects = carried.map((k) => [k, mine.get(k).getBoundingClientRect()]).filter(([, r]) => r.bottom > 0 && r.top < innerHeight);
+  function camera(here, there, matched, rec, at) {
+    const carried = [...matched].filter((k) => rec.keys[k] && rec.keys[k].r && at.has(k));
+    const rects = carried.map((k) => [k, at.get(k)]).filter(([, r]) => r.bottom > 0 && r.top < innerHeight);
     let ox = innerWidth / 2, oy = innerHeight / 2;
     if (rects.length) {
       const L = Math.min(...rects.map(([, r]) => r.left)), T = Math.min(...rects.map(([, r]) => r.top)), R = Math.max(...rects.map(([, r]) => r.right)), B = Math.max(...rects.map(([, r]) => r.bottom));
@@ -352,8 +370,7 @@
     }
     html.style.setProperty('--vt-ox', ox.toFixed(0) + 'px'); html.style.setProperty('--vt-oy', oy.toFixed(0) + 'px');
     for (const k of carried) {
-      const el = mine.get(k); if (!el) continue;
-      const [x, y, w, h] = rec.keys[k].r, r = el.getBoundingClientRect();
+      const [x, y, w, h] = rec.keys[k].r, r = at.get(k);
       const d = Math.hypot(r.left + r.width / 2 - (x + w / 2), r.top + r.height / 2 - (y + h / 2)) + Math.abs(r.width - w) * .5;
       const dur = Math.round(Math.min(560, 360 + d * .16)), dl = Math.round(Math.min(50, Math.hypot(r.left + r.width / 2 - ox, r.top + r.height / 2 - oy) * .05));
       css(`::view-transition-group(${k}){animation-duration:calc(${dur}ms * var(--vtk)) !important;animation-delay:calc(${dl}ms * var(--vtk)) !important}`);
