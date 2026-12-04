@@ -16,6 +16,35 @@
 (() => {
   let done; window.__vtDone = new Promise((r) => { done = r; });
   const html = document.documentElement;
+  // the hero's intro (a/hero.js ends it about 2.8 s after its first draw, or at once when there is none): heavy
+  // follow-up work (loops, the B's turn frames) waits for it, so nothing competes with the first impression
+  let introEnd; window.__introDone = new Promise((r) => { introEnd = r; }); window.__introEnd = () => introEnd();
+  setTimeout(() => introEnd(), 6000);
+  document.addEventListener('DOMContentLoaded', () => { if (!document.getElementById('glass')) introEnd(); });
+
+  // ── ?perf: a recorder for real machines. Add ?perf to any URL: every page change (did its transition run, or why
+  // not), every stutter with its cause, and the machine's details are kept for the tab; a/perf.js shows them with a
+  // Copy button. Nothing of this runs without the flag. ──
+  let PERF = false;
+  try { if (/[?&]perf\b/.test(location.search)) sessionStorage.setItem('perf', '1'); PERF = sessionStorage.getItem('perf') === '1'; } catch (e) { /* no storage */ }
+  const plog = window.__plog = (msg) => { if (!PERF) return; try {
+    const a = JSON.parse(sessionStorage.getItem('perf-log') || '[]'); a.push([Date.now(), msg]); sessionStorage.setItem('perf-log', JSON.stringify(a.slice(-500))); } catch (e) {} };
+  if (PERF) {
+    const ps = document.createElement('script'); ps.src = new URL('perf.js', document.currentScript.src).href; ps.async = true; document.head.appendChild(ps);
+    const path = (u) => { try { return new URL(u, location.href).pathname; } catch (e) { return '?'; } };
+    addEventListener('pageswap', (e) => plog(`swap ${location.pathname} -> ${e.activation && e.activation.entry ? path(e.activation.entry.url) : '?'} (${e.activation ? e.activation.navigationType : 'no activation'}) transition: ${e.viewTransition ? 'yes' : 'NONE'}`));
+    addEventListener('pagereveal', (e) => {
+      const nv = performance.getEntriesByType('navigation')[0] || {}, act = window.navigation && navigation.activation;
+      let since = ''; try { const t = +sessionStorage.getItem('perf-nav'); if (t) since = `, click to reveal ${Date.now() - t} ms`; sessionStorage.removeItem('perf-nav'); } catch (er) {}
+      plog(`reveal ${location.pathname} (${act ? act.navigationType : '?'}${act && act.from ? ' from ' + path(act.from.url) : ''}) prerendered: ${nv.activationStart > 0}, delivery: ${nv.deliveryType || 'network'}, ${nv.transferSize | 0} B, transition: ${e.viewTransition ? 'yes' : 'NONE'}${since}`);
+      if (!e.viewTransition) return;
+      const t0 = performance.now(); let last = 0, worst = 0, frames = 0, on = true;
+      const tick = (t) => { if (!on) return; if (last) worst = Math.max(worst, t - last); last = t; frames++; requestAnimationFrame(tick); };
+      e.viewTransition.ready.then(() => { plog('  transition ran'); requestAnimationFrame(tick); }, (er) => plog(`  transition SKIPPED: ${er && er.name}: ${er && er.message}`));
+      e.viewTransition.finished.then(() => { on = false; const ms = performance.now() - t0;
+        if (frames) plog(`  done in ${Math.round(ms)} ms: ${Math.round(frames / (ms / 1000))} fps, worst frame ${Math.round(worst)} ms (${[...e.viewTransition.types].join(' ')})`); });
+    });
+  }
   // Pages are prepared before the click: hovering a link to another page of the site (or pressing on it) has Chrome
   // prerender it, so a transition starts on a page that is already loaded, laid out and painted. Not with Save-Data.
   try {
@@ -67,6 +96,7 @@
     if (!document.body) return;
     if (!bar) { bar = document.createElement('div'); bar.className = 'vt-load'; bar.setAttribute('aria-hidden', 'true'); }
     bar.classList.remove('on'); document.body.appendChild(bar); void bar.offsetWidth; bar.classList.add('on');
+    if (PERF) try { sessionStorage.setItem('perf-nav', String(Date.now())); } catch (e) {}
     clearTimeout(barT); barT = setTimeout(() => bar.classList.remove('on'), 15000);   // the navigation never happened
   };
   const stop = () => { if (bar) bar.classList.remove('on'); };
@@ -87,6 +117,25 @@
   // renderer and keeps it in localStorage), and any visit where a transition ran far below 20 frames a second: pages
   // change at once, which is quicker and steadier than any animation there
   const plain = () => { try { return localStorage.getItem('gfx') === 'soft' || sessionStorage.getItem('vt-plain') === '1'; } catch (e) { return false; } };
+  // "See all" comes in three designs while one is chosen (the lab panel, on the preview site or with ?vtlab):
+  // a = ripple, b = lift and lay out, c = camera. html[data-vtv] keys the CSS; a/vt.js the timing.
+  let VTV = 'a'; try { VTV = localStorage.getItem('vt-var') || 'a'; } catch (e) {}
+  html.dataset.vtv = VTV;
+  // the lab panel (the preview site, or ?vtlab once): the design and a slow-motion speed, both kept
+  try { if (/[?&]vtlab\b/.test(location.search)) localStorage.setItem('vt-lab', '1'); } catch (e) {}
+  const LAB = location.hostname === 'preview.bratuka.dev' || (() => { try { return localStorage.getItem('vt-lab') === '1'; } catch (e) { return false; } })();
+  if (LAB) addEventListener('DOMContentLoaded', () => {
+    const p = document.createElement('div'); p.className = 'vt-lab'; p.setAttribute('aria-label', 'Transition lab');
+    p.innerHTML = '<span>See all</span>' + [['a', 'Ripple'], ['b', 'Lift'], ['c', 'Camera']].map(([v, t]) => `<button type="button" data-v="${v}">${v.toUpperCase()} ${t}</button>`).join('')
+      + '<span>speed</span>' + [1, 2, 4].map((k) => `<button type="button" data-k="${k}">${k}×</button>`).join('');
+    const speed = () => { try { return +sessionStorage.getItem('vtslow') || 1; } catch (e) { return 1; } };
+    const mark = () => { p.querySelectorAll('[data-v]').forEach((b) => b.classList.toggle('on', b.dataset.v === VTV)); p.querySelectorAll('[data-k]').forEach((b) => b.classList.toggle('on', +b.dataset.k === speed())); };
+    p.addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return;
+      try { if (b.dataset.v) { VTV = html.dataset.vtv = b.dataset.v; localStorage.setItem('vt-var', VTV); }
+        if (b.dataset.k) { sessionStorage.setItem('vtslow', b.dataset.k); html.style.setProperty('--vtk', b.dataset.k); } } catch (er) {}
+      mark(); });
+    document.body.appendChild(p); mark();
+  });
   if (!('onpagereveal' in window) || matchMedia('(prefers-reduced-motion: reduce)').matches) { done(); return; }
   try {
     const q = new URLSearchParams(location.search).get('vtslow');
@@ -127,12 +176,12 @@
     if (here.k === 'home' || here.k === 'projects') {
       $$('a.cs').forEach((a) => { const s = slugOf(a); if (!s) return;
         add('cov-' + s, $('img.cv', a)); add('ttl-' + s, $('h3 .vt-t', a)); add('kick-' + s, $('.mono .vt-t', a)); add('tag-' + s, $('.tg .vt-t', a)); });
-      $$('.cs-rest a').forEach((a) => { const s = slugOf(a); if (s && !S.has('ttl-' + s)) add('ttl-' + s, $('strong', a)); });
+      $$('.cs-rest a').forEach((a) => { const s = slugOf(a); if (s && !S.has('ttl-' + s)) add('ttl-' + s, $('strong .vt-t', a) || $('strong', a)); });
     }
     if (here.k === 'proj') {
       add('cov-' + here.s, $('.p-cover .m')); add('ttl-' + here.s, $('.p-hero h1 .vt-t'));
       add('kick-' + here.s, $('.p-kick .vt-t')); add('tag-' + here.s, $('.p-tag .vt-t'));
-      $$('.p-nx').forEach((a) => { const s = slugOf(a); if (s) add('ttl-' + s, $('strong', a)); });
+      $$('.p-nx').forEach((a) => { const s = slugOf(a); if (s) add('ttl-' + s, $('strong .vt-t', a) || $('strong', a)); });
     }
     return S;
   }
@@ -299,13 +348,18 @@
     const block = pv ? pv.getBoundingClientRect() : null;
     if (rec.wall != null && block && block.top < innerHeight * .9 && block.bottom > innerHeight * .1) {
       const D = block.top - rec.wall, cap = innerHeight * .7, S = Math.max(-cap, Math.min(cap, D)), off = D - S, E = 'cubic-bezier(.22, .8, .16, 1)';
+      // per design: the tiles leave in reverse order (ripple: farthest first; lay out: last laid, first gathered)
+      const tiles = [...matched].filter((k) => rec.keys[k].r), mine = slots(here), at = (k) => mine.get(k).getBoundingClientRect();
+      const rank = new Map((VTV === 'c' ? [] : tiles.slice().sort((a, b) => VTV === 'b' ? (at(b).top - at(a).top || at(b).left - at(a).left) : (at(b).top + at(b).left) - (at(a).top + at(a).left))).map((k, i) => [k, i]));
       for (const k of matched) {
         const info = rec.keys[k]; if (!info.r) continue;
-        const [x, y, w, h] = info.r;
+        const [x, y, w, h] = info.r, dl = rank.has(k) ? Math.min(rank.get(k) * 18, 140) : 0;
         css(`@keyframes vr-${k}{from{transform:translate(${x.toFixed(1)}px, ${(y + off).toFixed(1)}px);width:${w.toFixed(1)}px;height:${h.toFixed(1)}px}}`);
-        css(`::view-transition-group(${k}){animation:calc(.64s * var(--vtk)) ${E} both vr-${k} !important}`);
+        css(`::view-transition-group(${k}){animation:calc(.64s * var(--vtk)) ${E} calc(${dl}ms * var(--vtk)) both vr-${k} !important}`);
       }
-      css(`@keyframes vr-old{to{transform:translateY(${S.toFixed(1)}px)}}@keyframes vr-new{from{transform:translateY(${(-S).toFixed(1)}px)}}`);
+      // the camera pulls out: the wall shrinks a little as it goes, home settles from a little larger
+      const so = VTV === 'c' ? ' scale(.94)' : '', sn = VTV === 'c' ? ' scale(1.04)' : '';
+      css(`@keyframes vr-old{to{transform:translateY(${S.toFixed(1)}px)${so}}}@keyframes vr-new{from{transform:translateY(${(-S).toFixed(1)}px)${sn}}}`);
       css(`::view-transition-old(root){animation:calc(.64s * var(--vtk)) ${E} both vr-old, calc(.3s * var(--vtk)) cubic-bezier(.3, .1, .5, 1) both vt-out !important}`);
       css(`::view-transition-new(root){animation:calc(.64s * var(--vtk)) ${E} both vr-new, calc(.42s * var(--vtk)) cubic-bezier(.2, .6, .3, 1) calc(.12s * var(--vtk)) both vt-in !important}`);
     }
@@ -313,19 +367,53 @@
     for (const [k] of Object.entries(rec.keys)) {
       if (!matched.has(k)) css(`::view-transition-old(${k}){display:block !important;animation:calc(.2s * var(--vtk)) cubic-bezier(.4, 0, 1, 1) both vt-out !important}`);
     }
-    // "See all": the rest of the wall is dealt out from under the preview's edges, nearest first
-    if ((here.k === 'renders' || here.k === 'gallery') && !traverse) {
-      const rs = named.filter((el) => el.classList && el.classList.contains('m')).map((el) => el.getBoundingClientRect());
-      if (rs.length) {
-        const B = { left: Math.min(...rs.map((r) => r.left)), top: Math.min(...rs.map((r) => r.top)), right: Math.max(...rs.map((r) => r.right)), bottom: Math.max(...rs.map((r) => r.bottom)) };
-        $$('main .wall .m').filter((t) => !matched.has(tileKey(t)) && seen(t)).forEach((t) => {
-          const r = t.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2, [dx, dy] = toward(B, cx, cy);
-          const dist = Math.hypot(dx, dy);
-          t.style.setProperty('--fx', (dx * .9).toFixed(1) + 'px'); t.style.setProperty('--fy', (dy * .9).toFixed(1) + 'px');
-          t.style.setProperty('--d', Math.min(.28, dist / innerHeight * .32).toFixed(3) + 's'); t.classList.add('vt-deal');
-        });
-      }
+    // "See all": the carried block unfolds and the rest of the wall arrives around it, in the chosen design
+    if ((here.k === 'renders' || here.k === 'gallery') && !traverse) expand(matched, rec);
+  }
+
+  // Each design times the carried tiles one by one (ripple from the heading / reading order / a wave from the centre)
+  // and brings the rest of the wall in its own way. A new tile only starts once its picture is decoded (at most 250 ms
+  // late), so nothing ever fills in on screen.
+  function expand(matched, rec) {
+    const k = [...matched].filter((x) => x.startsWith('t-')), mine = slots(page(location.href));
+    const rects = k.map((x) => [x, mine.get(x).getBoundingClientRect()]);
+    if (!rects.length) return;
+    const B = { left: Math.min(...rects.map(([, r]) => r.left)), top: Math.min(...rects.map(([, r]) => r.top)), right: Math.max(...rects.map(([, r]) => r.right)), bottom: Math.max(...rects.map(([, r]) => r.bottom)) };
+    const bc = [(B.left + B.right) / 2, (B.top + B.bottom) / 2], hd = $('.hero .intro h1 .vt-t'), hr = hd ? hd.getBoundingClientRect() : null;
+    const O = hr ? [hr.left, hr.bottom] : [B.left, B.top];
+    const ctr = (r) => [r.left + r.width / 2, r.top + r.height / 2], dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+    const read = (a, b) => (Math.abs(a.top - b.top) > 8 ? a.top - b.top : a.left - b.left);
+    // the carried tiles
+    if (VTV === 'a') {
+      rects.sort((a, b) => dist(ctr(a[1]), O) - dist(ctr(b[1]), O)).forEach(([x], i) =>
+        css(`::view-transition-group(${x}){animation-delay:calc(${Math.min(i * 26, 200)}ms * var(--vtk)) !important;animation-duration:calc(.7s * var(--vtk)) !important;animation-timing-function:cubic-bezier(.3, 1.14, .42, 1) !important}`));
+    } else if (VTV === 'b') {
+      // lift: the block rises toward the viewer as one (scaled about its own centre), then each tile lays itself out
+      rects.sort((a, b) => read(a[1], b[1])).forEach(([x, nr], i) => {
+        const info = rec.keys[x]; if (!info || !info.r) return;
+        const [ox, oy, ow, oh] = info.r, s = 1.035, lx = bc[0] + (ox - bc[0]) * s, ly = bc[1] + (oy - bc[1]) * s - 10;
+        css(`@keyframes vl-${x}{0%{transform:translate(${ox.toFixed(1)}px, ${oy.toFixed(1)}px);width:${ow.toFixed(1)}px;height:${oh.toFixed(1)}px}` +
+            `${Math.round(22 + i * 3)}%{transform:translate(${lx.toFixed(1)}px, ${ly.toFixed(1)}px);width:${(ow * s).toFixed(1)}px;height:${(oh * s).toFixed(1)}px;animation-timing-function:cubic-bezier(.3, .9, .25, 1)}}`);
+        css(`::view-transition-group(${x}){animation:calc(.86s * var(--vtk)) cubic-bezier(.25, .1, .25, 1) both vl-${x} !important}`);
+      });
+    } else {
+      rects.forEach(([x, nr]) => css(`::view-transition-group(${x}){animation-delay:calc(${Math.min(dist(ctr(nr), bc) * .1, 90).toFixed(0)}ms * var(--vtk)) !important;animation-duration:calc(.74s * var(--vtk)) !important;animation-timing-function:cubic-bezier(.62, 0, .22, 1) !important}`));
+      css(`::view-transition-old(root){transform-origin:${bc[0].toFixed(0)}px ${bc[1].toFixed(0)}px}`);
     }
+    // the rest of the wall
+    const rest = $$('main .wall .m').filter((t) => !matched.has(tileKey(t)) && seen(t));
+    const order = VTV === 'b' ? rest.slice().sort((a, b) => read(a.getBoundingClientRect(), b.getBoundingClientRect())) : rest;
+    order.forEach((t, i) => {
+      const r = t.getBoundingClientRect(), c = ctr(r), [dx, dy] = toward(B, c[0], c[1]);
+      const d = VTV === 'b' ? .22 + Math.min(i * .032, .4) : VTV === 'c' ? .1 + Math.min(dist(c, bc) / innerHeight * .3, .32) : .02 + Math.min(Math.hypot(dx, dy) / innerHeight * .3, .26);
+      t.style.setProperty('--fx', (dx * .9).toFixed(1) + 'px'); t.style.setProperty('--fy', (dy * .9).toFixed(1) + 'px'); t.style.setProperty('--d', d.toFixed(3) + 's');
+      t.classList.add('vt-deal');
+      const im = t.querySelector('img');
+      if (im && !(im.complete && im.naturalWidth)) {               // held (hidden) until its picture is decoded
+        t.style.animationPlayState = 'paused';
+        Promise.race([im.decode ? im.decode().catch(() => {}) : 0, new Promise((res) => setTimeout(res, 250))]).then(() => { t.style.animationPlayState = ''; });
+      }
+    });
   }
   // from a point to the nearest point inside a box (zero if it is inside)
   function toward(B, x, y) { return [Math.min(Math.max(x, B.left), B.right) - x, Math.min(Math.max(y, B.top), B.bottom) - y]; }

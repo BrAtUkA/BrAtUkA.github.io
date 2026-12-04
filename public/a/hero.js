@@ -17,7 +17,8 @@
   const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const saveData = !!(navigator.connection && navigator.connection.saveData);
   // why the hero is in the mode it is in: shown by ?debug (with a copy button), so a visitor can send it
-  const diag = { mode: 'live', why: [], renderer: '?', fps: '' };
+  const diag = window.__heroDiag = { mode: 'live', why: [], renderer: '?', fps: '' };   // also read by a/perf.js
+  const introOver = () => { if (window.__introEnd) window.__introEnd(); };
   if (reduce) diag.why.push('reduced motion (OS setting: on Windows, Settings > Accessibility > Visual effects > Animation effects)');
   if (saveData) diag.why.push('Save-Data is on');
   let dbg = null;
@@ -79,7 +80,7 @@
 
   const fallback = (why) => {
     if (why) diag.why.push(String(why && why.message || why));
-    diag.mode = 'picture (no live glass)'; diag.fps = ''; report();
+    diag.mode = 'picture (no live glass)'; diag.fps = ''; report(); introOver();
     if (cv.parentNode) cv.remove();
     const S = hero.dataset.still; if (!S || hero.querySelector('.still')) return;
     const box = document.createElement('div'); box.className = 'still'; box.setAttribute('aria-hidden', 'true');
@@ -453,21 +454,35 @@ void main() {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, repeat ? gl.REPEAT : gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   };
   const IMG = {};
+  // uploaded a few at a time, one slice per frame (about 4 ms of work each), so the page never stalls; mipmaps only
+  // where the B is drawn much smaller than the frames (a phone), generated once at the end
   function uploadTurn(ims) {
-      const [w0, h0] = dims(ims[0]), lv = 1 + Math.floor(Math.log2(Math.max(w0, h0)));
+      const [w0, h0] = dims(ims[0]), small = Hb * dpr < h0 * .5, lv = small ? 1 + Math.floor(Math.log2(Math.max(w0, h0))) : 1;
       const tex = gl.createTexture(); gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D_ARRAY, tex);
-      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true); gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
       gl.texStorage3D(gl.TEXTURE_2D_ARRAY, lv, gl.RGBA8, w0, h0, TURN.n);
-      ims.forEach((im, i) => gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, i, w0, h0, 1, gl.RGBA, gl.UNSIGNED_BYTE, im));
-      gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
-      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, small ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
       gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-      TURN.aspect = w0 / h0; TURN.ready = true;
+      let i = 0;
+      const slice = () => {
+        if (lost) return;
+        gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D_ARRAY, tex);
+        gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true); gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
+        const t = performance.now();
+        do { gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, i, w0, h0, 1, gl.RGBA, gl.UNSIGNED_BYTE, ims[i]); i++; } while (i < ims.length && performance.now() - t < 4);
+        if (i < ims.length) { requestAnimationFrame(slice); return; }
+        if (small) gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
+        TURN.aspect = w0 / h0; TURN.ready = true;
+      };
+      requestAnimationFrame(slice);
   }
   function loadTurn() {                                   // turntable frames load after the hero is up, into one texture array
     pickRange(WIDE);
-    Promise.all(Array.from({ length: TURN.n }, (_, i) => load(`${TURN_SRC}${TURN.i0 + i * TURN.step}.webp${hero.dataset.tv ? '?v=' + hero.dataset.tv : ''}`)))
-      .then((ims) => Promise.all(ims.map((im) => bitmap(im, true)))).then((ims) => { TURN.ims = ims; uploadTurn(ims); }).catch((e) => console.warn('turn frames unavailable', e));
+    // fetched as files and decoded by createImageBitmap from the blob, which happens off the main thread (from an <img>,
+    // the decode can land on it)
+    const one = (u) => window.createImageBitmap ? fetch(u).then((r) => { if (!r.ok) throw new Error(r.status); return r.blob(); })
+      .then((b) => createImageBitmap(b, { premultiplyAlpha: 'premultiply', colorSpaceConversion: 'none' })) : load(u).then((im) => bitmap(im, true));
+    Promise.all(Array.from({ length: TURN.n }, (_, i) => one(`${TURN_SRC}${TURN.i0 + i * TURN.step}.webp${hero.dataset.tv ? '?v=' + hero.dataset.tv : ''}`)))
+      .then((ims) => { TURN.ims = ims; uploadTurn(ims); }).catch((e) => console.warn('turn frames unavailable', e));
   }
   Promise.all([load(PLATE_SRC).then((im) => bitmap(im, true)), load(BASE + 'a/glass-refraction.png').then((im) => bitmap(im, false))]).then(([plateImg, refrImg]) => {
     try { setupFinish(); } catch (e) { console.error(e); fallback('shader error: ' + e.message); return; }
@@ -492,8 +507,12 @@ void main() {
       const ref = from ? from.url : document.referrer;
       if (ref && new URL(ref).origin === location.origin && !POSTER) { t0 -= 10000; st.gate = 0; lastAct = performance.now(); }
     } catch (e) { /* keep the intro */ }
+    setTimeout(introOver, Math.max(0, t0 + 2800 - performance.now()));   // the glass slide and the light sweep are done by 2.8 s
     if (document.fonts) document.fonts.ready.then(() => { layout(); if (!running) draw(state(performance.now(), 0)); });
-    if (LOOK.turn > 0 && !POSTER && !STILL && HAS_TURN) (window.__vtDone || Promise.resolve()).then(() => setTimeout(loadTurn, 60));   // after any page transition: decoding and uploading the frames is heavy
+    // the turn frames come after any page transition and after the intro, once the page is idle: fetching, decoding and
+    // uploading 65 pictures is the heaviest thing the page does, and it must never land on the first impression
+    if (LOOK.turn > 0 && !POSTER && !STILL && HAS_TURN) Promise.all([window.__vtDone, window.__introDone].map((x) => x || Promise.resolve()))
+      .then(() => new Promise((r) => (window.requestIdleCallback ? requestIdleCallback(r, { timeout: 3000 }) : setTimeout(r, 200)))).then(loadTurn);
     report();
     // test hook: ?lose loses the context 3 s in (?lose=hold keeps it lost) to check the recovery
     if (flags.has('lose')) { const ext = gl.getExtension('WEBGL_lose_context'); setTimeout(() => { ext.loseContext(); if (flags.get('lose') !== 'hold') setTimeout(() => ext.restoreContext(), 800); }, 3000); }

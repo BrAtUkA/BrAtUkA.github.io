@@ -37,7 +37,8 @@
     const probe = mc && mc.decodingInfo ? Promise.all([mc.decodingInfo(cfg(AV1)).catch(() => ({})), mc.decodingInfo(cfg(HEVC)).catch(() => ({}))])
       .then(([a, h]) => { PREF = a.supported && a.powerEfficient ? 'av1' : h.supported && h.powerEfficient ? 'hevc' : 'av1'; }) : Promise.resolve();
     // loops start once any page transition is over (starting videos mid-transition is what made renders/gallery hitch)
-    Promise.all([Promise.race([probe, new Promise(r => setTimeout(r, 400))]), window.__vtDone || 0]).then(() => { picked = true; schedule(); });
+    // ... and after the hero's intro (a/vt.js __introDone): starting several video decoders is heavy work
+    Promise.all([Promise.race([probe, new Promise(r => setTimeout(r, 400))]), window.__vtDone || 0, window.__introDone || 0]).then(() => { picked = true; schedule(); });
   })();
   let viewing = false;                                // the viewer covers the page (not while it closes)
   function attach(t) {
@@ -52,16 +53,22 @@
     v.addEventListener('playing', () => v.classList.add('on'), {once: true});
     v.load(); return v;
   }
+  let lastStart = -1e9, later = 0;
   function schedule() {
     if (!loops.length || !picked) return;
     const mid = innerHeight / 2;
     const want = loops.filter(t => !t.hidden && (ratio.get(t) || 0) >= .25 && !reduce && !document.hidden && !viewing)
       .map(t => { const r = t.getBoundingClientRect(); return [Math.abs(r.top + r.height / 2 - mid), t]; })
       .sort((a, b) => a[0] - b[0]).slice(0, MAX).map(x => x[1]);
-    for (const t of loops) {
-      const v = t.querySelector('video'); if (!v) continue;
-      if (want.includes(t)) { attach(t); if (v.paused) v.play().catch(() => {}); }
-      else if (!v.paused && !v.dataset.keep) v.pause();
+    for (const t of loops) { const v = t.querySelector('video'); if (v && !want.includes(t) && !v.paused && !v.dataset.keep) v.pause(); }
+    // a loop that has never played starts its decoder: one such start every 250 ms, nearest the middle first
+    let started = false;
+    for (const t of want) {
+      const v = t.querySelector('video'); if (!v || !v.paused) continue;
+      const fresh = !v.dataset.ok;
+      if (fresh && (started || performance.now() - lastStart < 250)) { clearTimeout(later); later = setTimeout(schedule, 260); continue; }
+      if (fresh) { started = true; lastStart = performance.now(); }
+      attach(t); v.play().catch(() => {});
     }
   }
   if (loops.length && 'IntersectionObserver' in window) {
