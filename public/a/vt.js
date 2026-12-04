@@ -21,8 +21,12 @@
   try {
     if (HTMLScriptElement.supports && HTMLScriptElement.supports('speculationrules') && !(navigator.connection && navigator.connection.saveData)) {
       const sr = document.createElement('script'); sr.type = 'speculationrules';
-      sr.textContent = JSON.stringify({ prerender: [{ where: { and: [{ href_matches: '/*' }, { not: { href_matches: '/a/*' } }, { not: { href_matches: '*.*' } },
-        { not: { selector_matches: '[target=_blank], .m, [download]' } }] }, eagerness: 'moderate' }] });
+      const site = { and: [{ href_matches: '/*' }, { not: { href_matches: '/a/*' } }, { not: { href_matches: '*.*' } }, { not: { selector_matches: '[target=_blank], .m, [download]' } }] };
+      // the three section pages are fetched straight away (their HTML only, a few dozen KB), any other page of the site
+      // on hover; hovering also prerenders it
+      sr.textContent = JSON.stringify({
+        prefetch: [{ urls: ['/renders/', '/gallery/', '/projects/'].filter((u) => u !== location.pathname), eagerness: 'immediate' }, { where: site, eagerness: 'moderate' }],
+        prerender: [{ where: site, eagerness: 'moderate' }] });
       document.head.appendChild(sr);
     }
   } catch (e) { /* no prerendering */ }
@@ -54,6 +58,35 @@
   addEventListener('pointerover', (e) => { const a = target(e); clearTimeout(hov); if (a) hov = setTimeout(() => warm(a), 70); }, { passive: true });
   addEventListener('pointerdown', (e) => warm(target(e)), { passive: true });
   addEventListener('focusin', (e) => warm(target(e)));
+
+  // A page that takes a moment: a hairline in the accent grows along the top the moment a navigation starts (shown only
+  // after 120 ms, so a prerendered page that is there at once never flashes it). It belongs to the old page and leaves
+  // with it.
+  let bar = null, barT = 0;
+  const loading = () => {
+    if (!document.body) return;
+    if (!bar) { bar = document.createElement('div'); bar.className = 'vt-load'; bar.setAttribute('aria-hidden', 'true'); }
+    bar.classList.remove('on'); document.body.appendChild(bar); void bar.offsetWidth; bar.classList.add('on');
+    clearTimeout(barT); barT = setTimeout(() => bar.classList.remove('on'), 15000);   // the navigation never happened
+  };
+  const stop = () => { if (bar) bar.classList.remove('on'); };
+  if (window.navigation && navigation.addEventListener) {
+    navigation.addEventListener('navigate', (e) => {
+      if (e.hashChange || e.downloadRequest || (e.destination && e.destination.sameDocument) || e.canIntercept === false && e.navigationType !== 'traverse') return;
+      let u; try { u = new URL(e.destination.url); } catch (er) { return; }
+      if (u.origin === location.origin && !/\.[a-z0-9]{2,5}$/i.test(u.pathname)) loading();
+    });
+  } else addEventListener('click', (e) => {
+    const a = target(e); if (!a || e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || a.target === '_blank' || a.hasAttribute('download')) return;
+    let u; try { u = new URL(a.href, location.href); } catch (er) { return; }
+    if (u.origin === location.origin && !(u.pathname === location.pathname && u.hash) && !/\.[a-z0-9]{2,5}$/i.test(u.pathname)) loading();
+  });
+  addEventListener('pageshow', stop);
+
+  // Machines drawing without the GPU (no graphics driver, or acceleration off: a/hero.js finds out from the WebGL
+  // renderer and keeps it in localStorage), and any visit where a transition ran far below 20 frames a second: pages
+  // change at once, which is quicker and steadier than any animation there
+  const plain = () => { try { return localStorage.getItem('gfx') === 'soft' || sessionStorage.getItem('vt-plain') === '1'; } catch (e) { return false; } };
   if (!('onpagereveal' in window) || matchMedia('(prefers-reduced-motion: reduce)').matches) { done(); return; }
   try {
     const q = new URLSearchParams(location.search).get('vtslow');
@@ -185,7 +218,24 @@
     const glass = $('#glass'), gs = !!glass && seen(glass); if (glass && !gs) { glass.style.viewTransitionName = 'none'; named.push(glass); }
     const rec = { from: here, keys: {}, preview: null, head: null, glass: gs };
     let frames = 0;
-    for (const [k, el] of slots(here)) {
+    // Back (or any way home) from a full page: the wall rewinds. What travels is the preview's own block (the wall's
+    // first 6 or 15 tiles) and the title, wherever they are, even far above the screen; the tiles in view stay with
+    // the page and slide away with it (a/vt.js arrive)
+    const rewind = (here.k === 'renders' || here.k === 'gallery') && there.k === 'home';
+    if (rewind) {
+      const w = $('main .wall'); rec.wall = w ? w.getBoundingClientRect().top : null;
+      const keep = new Set($$('main .wall .m').slice(0, here.k === 'renders' ? 6 : 15).filter((t) => !t.hidden));
+      const h = $('.hero .intro h1 .vt-t'); if (h) keep.add(h);
+      for (const [k, el] of slots(here)) {
+        if (!keep.has(el)) continue;
+        const r = el.getBoundingClientRect(), info = { ar: r.width / r.height, r: [r.left, r.top, r.width, r.height] };
+        if (isText(k)) { info.text = norm(el.textContent); info.lines = lines(el); }
+        const im = imgOf(el); if (im && im.currentSrc) info.src = im.currentSrc;
+        if (k.startsWith('t-') && seen(el) && (pre.get(el) || frames < 1)) { if (still(el, info) && !pre.get(el)) frames++; }
+        name(el, k, null); rec.keys[k] = info;
+      }
+    }
+    for (const [k, el] of rewind ? [] : slots(here)) {
       if (!relevant(k, here, there) || !seen(el) || named.length > 40) continue;
       if (k.startsWith('t-') && here.k === 'home' && !el.closest(there.k === 'renders' ? '#art' : '#gallery')) continue;
       const r = el.getBoundingClientRect(), info = { ar: r.width / r.height };
@@ -241,17 +291,27 @@
       }
       name(el, k, edge); matched.add(k);
     }
-    // slots that found no partner leave with the page (their old capture fades out where it was), except wall tiles
-    // coming home: those gather back under the preview they came out of
-    const pv = here.k === 'home' && there.k !== 'home' ? $((there.k === 'renders' ? '#art' : '#gallery') + ' .preview .grid') : null;
-    const block = pv && seen(pv) ? pv.getBoundingClientRect() : null;
-    for (const [k, info] of Object.entries(rec.keys)) {
-      if (matched.has(k)) continue;
-      if (block && info.r) {
-        const [x, y, w, h] = info.r, [dx, dy] = toward(block, x + w / 2, y + h / 2), n = 'vg-' + k;
-        css(`@keyframes ${n}{70%{opacity:.15}to{transform:translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px) scale(.82);opacity:0}}`);
-        css(`::view-transition-old(${k}){display:block !important;animation:calc(.3s * var(--vtk)) cubic-bezier(.5, 0, .75, .3) both ${n} !important}`);
-      } else css(`::view-transition-old(${k}){display:block !important;animation:calc(.2s * var(--vtk)) cubic-bezier(.4, 0, 1, 1) both vt-out !important}`);
+    // Home from a full page: the wall rewinds. As if the wall scrolled back to its top, everything moves by one distance
+    // with one easing: the wall's first block comes down (or up) onto the preview and shrinks into it, the rest of the
+    // wall slides on with the old page as it clears, and the home page slides in with the block. A long way is
+    // shortened (the block starts at most 70% of a screen away), so nothing whips past. Nothing fades in place.
+    const pv = here.k === 'home' && (there.k === 'renders' || there.k === 'gallery') ? $((there.k === 'renders' ? '#art' : '#gallery') + ' .preview .grid') : null;
+    const block = pv ? pv.getBoundingClientRect() : null;
+    if (rec.wall != null && block && block.top < innerHeight * .9 && block.bottom > innerHeight * .1) {
+      const D = block.top - rec.wall, cap = innerHeight * .7, S = Math.max(-cap, Math.min(cap, D)), off = D - S, E = 'cubic-bezier(.22, .8, .16, 1)';
+      for (const k of matched) {
+        const info = rec.keys[k]; if (!info.r) continue;
+        const [x, y, w, h] = info.r;
+        css(`@keyframes vr-${k}{from{transform:translate(${x.toFixed(1)}px, ${(y + off).toFixed(1)}px);width:${w.toFixed(1)}px;height:${h.toFixed(1)}px}}`);
+        css(`::view-transition-group(${k}){animation:calc(.64s * var(--vtk)) ${E} both vr-${k} !important}`);
+      }
+      css(`@keyframes vr-old{to{transform:translateY(${S.toFixed(1)}px)}}@keyframes vr-new{from{transform:translateY(${(-S).toFixed(1)}px)}}`);
+      css(`::view-transition-old(root){animation:calc(.64s * var(--vtk)) ${E} both vr-old, calc(.3s * var(--vtk)) cubic-bezier(.3, .1, .5, 1) both vt-out !important}`);
+      css(`::view-transition-new(root){animation:calc(.64s * var(--vtk)) ${E} both vr-new, calc(.42s * var(--vtk)) cubic-bezier(.2, .6, .3, 1) calc(.12s * var(--vtk)) both vt-in !important}`);
+    }
+    // slots that found no partner leave with the page: their old capture fades out where it was
+    for (const [k] of Object.entries(rec.keys)) {
+      if (!matched.has(k)) css(`::view-transition-old(${k}){display:block !important;animation:calc(.2s * var(--vtk)) cubic-bezier(.4, 0, 1, 1) both vt-out !important}`);
     }
     // "See all": the rest of the wall is dealt out from under the preview's edges, nearest first
     if ((here.k === 'renders' || here.k === 'gallery') && !traverse) {
@@ -311,6 +371,7 @@
 
   addEventListener('pageswap', (e) => {
     if (!e.viewTransition || !e.activation || !e.activation.entry) return;
+    if (plain()) { e.viewTransition.skipTransition(); return; }
     html.classList.add('vt'); html.classList.remove('lb-on');
     const here = page(location.href), there = page(e.activation.entry.url), trav = e.activation.navigationType === 'traverse';
     leave(here, there);
@@ -318,6 +379,12 @@
   });
   addEventListener('pagereveal', (e) => {
     if (!e.viewTransition) { done(); return; }
+    if (plain()) { e.viewTransition.skipTransition(); done(); return; }
+    // frame rate watch: a transition that runs this slowly is worse than none, so the rest of the visit goes without
+    let n = 0, t0 = 0, watching = true; const tick = (t) => { if (!watching) return; if (!t0) t0 = t; n++; requestAnimationFrame(tick); };
+    e.viewTransition.ready.then(() => requestAnimationFrame(tick), () => {});
+    e.viewTransition.finished.finally(() => { watching = false; const ms = performance.now() - (t0 || performance.now()), k = parseFloat(getComputedStyle(html).getPropertyValue('--vtk')) || 1;
+      if (t0 && k === 1 && ms > 300 && n / (ms / 1000) < 20) { try { sessionStorage.setItem('vt-plain', '1'); } catch (er) {} } });
     html.classList.add('vt');
     const act = navigation.activation, from = act && act.from;
     if (from && from.url) {

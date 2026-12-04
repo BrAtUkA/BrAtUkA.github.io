@@ -108,10 +108,12 @@
   // page's first frame, so it never holds the page (and the transition) back. Otherwise it is set up straight away.
   let fadeIn = false;
   const boot = () => {
+  const tb = performance.now();
   let gl = null;
   try { gl = cv.getContext('webgl2', { alpha: false, antialias: false, depth: false, stencil: false, preserveDrawingBuffer: POSTER }); } catch (e) { gl = null; }
   if (!gl) {
     const v1 = (() => { try { return !!document.createElement('canvas').getContext('webgl'); } catch (e) { return false; } })();
+    if (!v1) { try { localStorage.setItem('gfx', 'soft'); } catch (e) {} }      // no WebGL at all: acceleration is off or blocked
     fallback(v1 ? 'WebGL 2 is not available (WebGL 1 is)' : 'WebGL is not available (graphics acceleration off or blocked)'); return;
   }
   // no hardware graphics (software rasterisers such as SwiftShader or llvmpipe): the live glass would run on the CPU
@@ -120,7 +122,9 @@
     const dbgInfo = gl.getExtension('WEBGL_debug_renderer_info');
     const renderer = String(gl.getParameter(dbgInfo ? dbgInfo.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
     diag.renderer = renderer;
-    if (!POSTER && flags.get('gl') !== 'force' && /swiftshader|llvmpipe|softpipe|software|basic render/i.test(renderer)) {   // one frame is fine on the CPU; animating is not
+    const soft = /swiftshader|llvmpipe|softpipe|software|basic render/i.test(renderer);
+    try { if (!POSTER) localStorage.setItem('gfx', soft ? 'soft' : 'gpu'); } catch (e) { /* a/vt.js then animates as usual */ }   // page changes are instant on such machines (a/vt.js)
+    if (!POSTER && flags.get('gl') !== 'force' && soft) {   // one frame is fine on the CPU; animating is not
       STILL = true; diag.mode = 'still (one frame, not animated)'; diag.why.push('software graphics: ' + renderer);
     }
   } catch (e) { /* if the renderer can't be read, keep the live hero */ }
@@ -252,6 +256,9 @@ void main() {
   }
   const setup = () => { setupStart(); setupFinish(); };
   try { setupStart(); } catch (e) { console.error(e); fallback('shader error: ' + e.message); return; }
+  // what setting up costs on this machine (the GPU context and the shader compile started): a/hero.js decides from it
+  // whether an arriving page can have its glass from the first frame
+  try { localStorage.setItem('glcost', String(Math.round(performance.now() - tb))); } catch (e) {}
 
   /* look */
   const LOOK = { bias: 0, refrK: .5, shade: .35, lz: .25, lh: .14, lw: .04, rough: .05, specI: .17, envI: 1.1, stripX: .93, stripW: .05, dark: .18, loff: .45, fil: .6, pipe: .65, pipeBase: .12, sig: .7, turn: 1, back: [6 / 255, 4 / 255, 5 / 255] };
@@ -496,7 +503,10 @@ void main() {
   };
   const arriving = !document.prerendering && 'onpagereveal' in window && !reduce && (() => {
     try { const f = navigation.activation && navigation.activation.from; return !!f && new URL(f.url).origin === location.origin; } catch (e) { return false; } })();
-  if (!arriving) { boot(); return; }
+  // a machine where setting up takes under 40 ms (a desktop GPU): the glass is there from the first frame, as on any
+  // load; elsewhere (and the first time) it is set up once the transition is out of the way and fades in
+  let cost = NaN; try { cost = parseFloat(localStorage.getItem('glcost')); } catch (e) {}
+  if (!arriving || cost < 40) { boot(); return; }
   let booted = false; const go = () => { if (!booted) { booted = true; boot(); } };
   addEventListener('pagereveal', (e) => {
     if (!e.viewTransition) { go(); return; }

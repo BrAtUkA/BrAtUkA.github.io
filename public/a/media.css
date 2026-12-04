@@ -9,6 +9,9 @@
 .m picture,.m img,.m video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block}
 .js .m img{opacity:0;transition:opacity .6s ease, transform 1.2s cubic-bezier(.2,.7,.2,1)}
 .js .m img.ld{opacity:1}
+/* once the picture is in, its blurred placeholder is gone: a CSS blur behind every tile cost hundreds of ms a frame on
+   machines drawing without the GPU (and in every page transition), though nothing of it showed */
+.js .m:has(img.ld) .lq{visibility:hidden;transition:visibility 0s linear .7s}   /* after the picture's own .6 s fade-in */
 .m video{opacity:0;transition:opacity .6s ease}
 .m video.on{opacity:1}
 .m::after{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(0deg, rgba(0,0,0,.28), transparent 38%);opacity:0;transition:opacity .4s}

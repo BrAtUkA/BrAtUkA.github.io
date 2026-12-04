@@ -24,7 +24,10 @@
 .p .m img{transform:none !important}
 .p .m:has(img.ld) .lq{opacity:0;transition:opacity .4s}
 .p .m .lq{inset:0;border-radius:12px}
-.p-cover .m{filter:drop-shadow(0 34px 60px rgba(0, 0, 0, .7)) drop-shadow(0 0 90px rgba(255, 58, 78, .07))}
+/* the cover's shadow is a small baked picture behind it (scripts/gen_projects.py cover_shadow), not a CSS filter: two
+   wide drop-shadow blurs cost half a second a frame without the GPU, and they were repainted in every transition */
+.p-cover .m::before{content:"";position:absolute;z-index:-1;pointer-events:none;inset:var(--shy) var(--shx);background:var(--sh) center / 100% 100% no-repeat}
+.p-cover{overflow-x:clip}   /* the shadow may reach past a narrow screen's edges: it must not widen the page (which also aborts transitions) */
 
 /* ── body: facts beside the writing ── */
 .p-body{padding-top:clamp(44px, 6vw, 92px)}

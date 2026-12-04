@@ -27,7 +27,8 @@
   // ── loops: only a few play at once ──
   const loops = tiles.filter(t => t.dataset.v);
   const ratio = new Map();
-  const MAX = coarse ? 2 : 4;
+  let soft = false; try { soft = localStorage.getItem('gfx') === 'soft'; } catch (e) {}
+  const MAX = soft ? 1 : coarse ? 2 : 4;              // without the GPU (a/hero.js) videos decode and draw on the CPU: one at a time
   // the format this device decodes in hardware (AV1 or HEVC): software decoding of several loops is what makes a phone lag
   let PREF = '', picked = false;
   const SRC = (b, t) => { const a = `<source src="${b}.webm${q(t)}" type='${AV1}'>`, h = `<source src="${b}.mp4${q(t)}" type='${HEVC}'>`; return PREF === 'hevc' ? h + a : a + h; };
