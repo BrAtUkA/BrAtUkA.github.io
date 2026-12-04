@@ -21,9 +21,9 @@
   for (const t of tiles) {
     const im = t.querySelector('img'); if (!im) continue;
     // a picture already there (from the cache), or arriving while the page is prepared unseen (prerendered for the next
-    // click, or in a background tab), is simply shown: no fade, and no blurred placeholder left for the first frame
-    // anyone sees (the first frame of a page transition) to draw
-    const unseen = () => document.prerendering || document.visibilityState === 'hidden';
+    // click, or in a background tab) or while a page transition runs, is simply shown: no fade (a fade during a
+    // transition repaints the arriving page every frame), and its placeholder stays under it unblurred
+    const unseen = () => document.prerendering || document.visibilityState === 'hidden' || (window.__busy && window.__busy());
     const done = (now) => { if (now === true || unseen()) t.classList.add('pre'); im.classList.add('ld'); };
     if (im.complete && im.naturalWidth) done(true); else { im.addEventListener('load', done, {once: true}); im.addEventListener('error', done, {once: true}); }
   }
@@ -59,17 +59,11 @@
     v.load(); return v;
   }
   let lastStart = -1e9, later = 0;
-  // a page transition: the loops hold the frame they show (a page back from the cache resumes them all at once otherwise,
-  // with the transition, which made Back stutter on built-in graphics); afterwards they start again one at a time
-  let moving = false;
-  // (?vtlab, a/vt.js: 'live' carries on as usual, 'keep' lets playing loops go on and starts no new ones until the end)
-  addEventListener('vt:start', () => {
-    const how = window.__vtlab ? window.__vtlab().loops : 'hold'; if (how === 'live') return;
-    moving = true; if (how === 'hold') for (const t of loops) { const v = t.querySelector('video'); if (v && !v.paused && !v.dataset.keep) v.pause(); }
-  });
-  addEventListener('vt:end', () => { moving = false; lastStart = -1e9; schedule(); });
+  // while a page transition runs (a/vt.js __busy), loops that play go on and none starts: starting a video decoder is
+  // heavy work, and it waits until the page is quiet; then they start one at a time
+  addEventListener('vt:quiet', () => { lastStart = -1e9; schedule(); });
   function schedule() {
-    if (!loops.length || !picked || moving) return;
+    if (!loops.length || !picked || (window.__busy && window.__busy())) return;
     const mid = innerHeight / 2;
     const want = loops.filter(t => !t.hidden && (ratio.get(t) || 0) >= .25 && !reduce && !document.hidden && !viewing)
       .map(t => { const r = t.getBoundingClientRect(); return [Math.abs(r.top + r.height / 2 - mid), t]; })
@@ -80,7 +74,7 @@
     for (const t of want) {
       const v = t.querySelector('video'); if (!v || !v.paused) continue;
       if (performance.now() - lastStart < 250) { clearTimeout(later); later = setTimeout(schedule, 260); break; }
-      lastStart = performance.now(); attach(t); v.play().catch(() => {});
+      lastStart = performance.now(); if (window.__heavy && !v.dataset.ok) window.__heavy('loop'); attach(t); v.play().catch(() => {});
     }
   }
   if (loops.length && 'IntersectionObserver' in window) {

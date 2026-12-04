@@ -10,29 +10,31 @@
    image, the preview's soft edge); the arriving page names its own slots only where the key, text and line count
    match. Slots left without a partner leave with the page. Only the new capture of a pair is drawn (vt.css).
 
+   Two rules keep every transition smooth on any machine:
+   - Motion the main thread cannot stop: everything that moves animates transform and opacity only (carried pieces keep
+     their final size and are scaled from their old box), so the compositor runs it whatever the page is doing.
+   - A quiet arriving page: from its reveal until its transition is over and the page is idle, it starts no heavy work
+     (the glass's GPU set-up, the B's turn frames, video loops, sharper pictures). window.__quiet(fn) runs fn then;
+     window.__busy() says whether a transition is still under way.
    Also: html.vt on the arriving page while it reveals (its hover styles wait); transition types per navigation;
-   the glass is part of each page (it comes and goes with it); "See all" lands with the wall exactly where
-   the preview was; window.__vtDone for deferred heavy work; ?vtslow=5 to review in slow motion. */
+   "See all" lands with the wall where the preview was; ?vtslow=5 to review in slow motion. */
 (() => {
   let done; window.__vtDone = new Promise((r) => { done = r; });
   const html = document.documentElement;
-  // ── ?vtlab: what the arriving page does while a transition runs, to be chosen by feel on real machines (a panel at
-  // the bottom left switches it on every page; ?vtlab=off ends the lab). The glass (a/hero.js) and the loops
-  // (a/media.js) read it at each transition.
-  //   A  all live         the glass draws every frame; loops play, new ones start as usual
-  //   B  light glass      the glass draws every other frame; loops as A
-  //   C  loops keep       the glass draws every frame; playing loops go on, new ones wait for the end
-  //   D  hold             the glass holds its frame; loops pause, and start again afterwards (the default)
-  const LAB = { A: ['live', 'live', 'All live'], B: ['half', 'live', 'Light glass'], C: ['live', 'keep', 'Loops keep'], D: ['hold', 'hold', 'Hold'] };
-  try { const m = location.search.match(/[?&]vtlab(?:=(\w+))?/); if (m) { if (m[1] === 'off') localStorage.removeItem('vtlab'); else localStorage.setItem('vtlab', LAB[(m[1] || '').toUpperCase()] ? m[1].toUpperCase() : localStorage.getItem('vtlab') || 'A'); } } catch (e) {}
-  const labKey = () => { try { return localStorage.getItem('vtlab') || ''; } catch (e) { return ''; } };
-  window.__vtlab = () => { const v = LAB[labKey()] || LAB.D; return { glass: v[0], loops: v[1] }; };
-  if (labKey()) document.addEventListener('DOMContentLoaded', () => {
-    const box = document.createElement('div'); box.className = 'vt-lab'; box.setAttribute('aria-label', 'Transition lab');
-    const paint = () => { const k = labKey(); box.innerHTML = Object.entries(LAB).map(([x, v]) => `<button type="button" data-k="${x}" aria-pressed="${x === k}" title="${v[2]}">${x}<span> ${v[2]}</span></button>`).join(''); };
-    paint(); box.addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; try { localStorage.setItem('vtlab', b.dataset.k); } catch (er) {} paint(); });
-    addEventListener('pageshow', paint); document.body.appendChild(box);
-  });
+  // ── the quiet gate: heavy work waits until the page has been revealed and any transition into it is over ──
+  // busy from the start only on a page that arrives from another page of the site (it may come with a transition);
+  // a page opened directly is quiet at once
+  let busy = !!document.prerendering || (() => { try { const f = navigation.activation && navigation.activation.from; return !!f && new URL(f.url).origin === location.origin; } catch (e) { return false; } })();
+  const quietQ = [];
+  window.__busy = () => busy;
+  window.__quiet = (fn) => { if (!busy) fn(); else quietQ.push(fn); };
+  const release = () => {
+    busy = false; dispatchEvent(new Event('vt:quiet'));
+    quietQ.splice(0).forEach((fn) => { try { fn(); } catch (e) { console.error(e); } });
+  };
+  const idle = (fn) => (window.requestIdleCallback ? requestIdleCallback(fn, { timeout: 400 }) : setTimeout(fn, 120));
+  // ?perf: heavy work that starts is logged, and flagged if it lands inside a transition (it must not)
+  window.__heavy = (what) => { if (window.__plog) window.__plog(`  start: ${what}${busy ? ' DURING TRANSITION' : ''}`); };
   // Arriving from another page of the site: the first frame waits until the pieces a transition needs are parsed (the
   // home page whole, a full page's first 36 tiles), so the transition finds them laid out. Only then: a fresh visit
   // paints as soon as it can.
@@ -69,7 +71,7 @@
       const tick = (t) => { if (!on) return; if (last) worst = Math.max(worst, t - last); last = t; frames++; requestAnimationFrame(tick); };
       e.viewTransition.ready.then(() => { plog('  transition ran'); requestAnimationFrame(tick); }, (er) => plog(`  transition SKIPPED: ${er && er.name}: ${er && er.message}`));
       e.viewTransition.finished.then(() => { on = false; const ms = performance.now() - t0;
-        if (frames) plog(`  done in ${Math.round(ms)} ms: ${Math.round(frames / (ms / 1000))} fps, worst frame ${Math.round(worst)} ms (${[...e.viewTransition.types].join(' ')})${labKey() ? ' [lab ' + labKey() + ']' : ''}`); });
+        if (frames) plog(`  done in ${Math.round(ms)} ms: ${Math.round(frames / (ms / 1000))} fps, worst frame ${Math.round(worst)} ms (${[...e.viewTransition.types].join(' ')})`); });
     });
   }
   // Pages are prepared before the click: hovering a link to another page of the site (or pressing on it) has Chrome
@@ -146,7 +148,11 @@
   // change at once, which is quicker and steadier than any animation there
   const plain = () => { try { return localStorage.getItem('gfx') === 'soft' || sessionStorage.getItem('vt-plain') === '1'; } catch (e) { return false; } };
 
-  if (!('onpagereveal' in window) || matchMedia('(prefers-reduced-motion: reduce)').matches) { done(); return; }
+  if (!('onpagereveal' in window) || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    done(); release(); return; }   // no transitions here: nothing to wait for
+  // a page prepared unseen (prerendered for the next click): its layout is brought up to date while it waits, so the
+  // reveal reads positions without laying the page out on the first frame
+  if (document.prerendering) addEventListener('load', () => idle(() => { void document.documentElement.offsetHeight; }));
   try {
     const q = new URLSearchParams(location.search).get('vtslow');
     if (q) sessionStorage.setItem('vtslow', q);
@@ -206,32 +212,37 @@
     if (here.k === 'proj') return s === here.s && (there.k === 'home' || there.k === 'projects');
     return false;
   }
-  // the home previews' soft bottom edge: its strength at a tile's top and bottom (1 = untouched)
-  function edgeOf(t) {
-    // the preview's own fade (a/media.css: opaque until --fade from the bottom, .18 at 46 px, clear at the bottom),
-    // as stops along this tile: [fraction of the tile's height, opacity]; null when the tile is clear of it
-    const g = t.closest('.preview .grid'); if (!g) return null;
-    const r = g.getBoundingClientRect(), tr = t.getBoundingClientRect(), F = parseFloat(getComputedStyle(g.parentElement).getPropertyValue('--fade')) || 200;
-    const a = (y) => { const d = r.bottom - y; return d >= F ? 1 : d >= 46 ? .18 + .82 * (d - 46) / (F - 46) : Math.max(0, .18 * d / 46); };
-    if (a(tr.bottom) > .995) return null;
-    const ys = [tr.top, r.bottom - F, r.bottom - 46, r.bottom, tr.bottom].filter((y) => y >= tr.top && y <= tr.bottom).sort((p, q) => p - q);
-    return ys.map((y) => [(y - tr.top) / tr.height, a(y)]);
+  const MAXT = () => (innerWidth < 760 ? 8 : 15);   // tiles carried at most
+  // The home preview's soft bottom edge (a/media.css: a mask on the grid, opaque until --fade from the bottom, .18 at
+  // 46 px, clear at the bottom). A carried tile's capture would not wear it (it belongs to the grid), so for the
+  // transition it is drawn as a veil of the page's own colour over the tiles instead (the same picture over a plain
+  // background), and the veil comes and goes by its opacity alone (vt.css): lifting as the tiles leave the preview,
+  // settling as they land in it.
+  const veils = [];
+  function veil(g, mode) {
+    const F = parseFloat(getComputedStyle(g.parentElement).getPropertyValue('--fade')) || 200;
+    let bg = '';
+    for (let n = g; n && !bg; n = n.parentElement) { const c = getComputedStyle(n).backgroundColor; if (c && !/^rgba\(.*,\s*0\)$|^transparent$/.test(c)) bg = c; }
+    const c = (bg || 'rgb(6, 4, 5)').match(/[\d.]+/g).slice(0, 3).join(' ');
+    const v = document.createElement('div'); v.setAttribute('aria-hidden', 'true');
+    v.style.cssText = `position:absolute;left:0;right:0;bottom:0;height:${F}px;pointer-events:none;z-index:1;` +
+      `background:linear-gradient(180deg, rgb(${c} / 0) 0, rgb(${c} / .82) calc(100% - 46px), rgb(${c} / 1) 100%);view-transition-name:vt-veil;view-transition-class:vt-veil-${mode}`;
+    veils.push([g, v, g.style.position]);
+    if (getComputedStyle(g).position === 'static') g.style.position = 'relative';
+    g.style.webkitMaskImage = g.style.maskImage = 'none'; g.appendChild(v);
   }
 
   const named = [];
   let dyn = null;
   const css = (rule) => { if (!dyn) { dyn = document.createElement('style'); document.head.appendChild(dyn); } dyn.textContent += rule + '\n'; };
-  const name = (el, k, edge) => {
+  const name = (el, k) => {
     el.style.viewTransitionName = k;
-    el.style.viewTransitionClass = 'vt-c' + (k.startsWith('t-') ? ' vt-tile' : '') + (edge ? ' vt-fade' : '');
-    if (edge) {                          // the fade, lifted (or put back) as --vk goes from 0 to 1 (vt.css)
-      const gr = `linear-gradient(180deg, ${edge.map(([f, al]) => `rgb(0 0 0 / calc(${al.toFixed(3)} + ${(1 - al).toFixed(3)} * var(--vk))) ${(f * 100).toFixed(2)}%`).join(', ')})`;
-      css(`::view-transition-new(${k}){-webkit-mask-image:${gr};mask-image:${gr}}`);
-    }
+    el.style.viewTransitionClass = 'vt-c' + (k.startsWith('t-') ? ' vt-tile' : '');
     named.push(el);
   };
   const clear = () => {
     named.splice(0).forEach((el) => { el.style.viewTransitionName = ''; el.style.viewTransitionClass = ''; });
+    veils.splice(0).forEach(([g, v, pos]) => { v.remove(); g.style.webkitMaskImage = g.style.maskImage = ''; g.style.position = pos; });
     if (dyn) { dyn.remove(); dyn = null; }
     ['--vt-ox', '--vt-oy'].forEach((v) => html.style.removeProperty(v));
   };
@@ -281,7 +292,7 @@
   }, { passive: true, capture: true });
   function leave(here, there) {
     const rec = { from: here, keys: {}, preview: null, head: null };
-    let frames = 0;
+    let frames = 0, tiles = 0;
     // Home from a full page: only the preview's own tiles (the wall's first 6 or 15) and the title can have a partner
     // there, and only those on screen are named (a piece nobody could see is never carried)
     const rewind = (here.k === 'renders' || here.k === 'gallery') && there.k === 'home';
@@ -294,22 +305,23 @@
         if (isText(k)) { info.text = norm(el.textContent); info.lines = lines(el); }
         const im = imgOf(el); if (im && im.currentSrc) info.src = im.currentSrc;
         if (k.startsWith('t-') && (pre.get(el) || frames < 1)) { if (still(el, info) && !pre.get(el)) frames++; }
-        name(el, k, null); rec.keys[k] = info;
+        name(el, k); rec.keys[k] = info;
       }
     }
     for (const [k, el] of rewind ? [] : slots(here)) {
       if (!relevant(k, here, there) || !seen(el) || named.length > 40) continue;
-      if (k.startsWith('t-') && here.k === 'home' && !el.closest(there.k === 'renders' ? '#art' : '#gallery')) continue;
-      const r = el.getBoundingClientRect(), info = { ar: r.width / r.height };
-      if (k.startsWith('t-')) info.r = [r.left, r.top, r.width, r.height];
+      if (k.startsWith('t-') && here.k === 'home' && (!el.closest(there.k === 'renders' ? '#art' : '#gallery') || tiles >= MAXT())) continue;
+      if (k.startsWith('t-')) tiles++;
+      const r = el.getBoundingClientRect(), info = { ar: r.width / r.height, r: [r.left, r.top, r.width, r.height] };
       if (isText(k)) { info.text = norm(el.textContent); info.lines = lines(el); }
       const im = imgOf(el); if (im && im.currentSrc) info.src = im.currentSrc;
-      if (k.startsWith('t-')) { const e = edgeOf(el); if (e) info.edge = e; if (pre.get(el) || frames < 1) { if (still(el, info) && !pre.get(el)) frames++; } }
-      name(el, k, null); rec.keys[k] = info;
+      if (k.startsWith('t-') && (pre.get(el) || frames < 1)) { if (still(el, info) && !pre.get(el)) frames++; }
+      name(el, k); rec.keys[k] = info;
     }
     if (here.k === 'home' && (there.k === 'renders' || there.k === 'gallery')) {
       const sec = there.k === 'renders' ? '#art' : '#gallery', g = $(sec + ' .preview .grid'), h = $(sec + ' .h-t');
       if (g) rec.preview = g.getBoundingClientRect().top;
+      if (g && tiles && seen(g)) veil(g, 'out');
       if (h && seen(h) && h.getBoundingClientRect().top > 40) rec.head = h.getBoundingClientRect().top;
     }
     try { sessionStorage.setItem(ST, JSON.stringify(rec)); } catch (e) { /* no pairing: a plain transition */ }
@@ -318,34 +330,41 @@
   function arrive(here, there, traverse) {
     let rec = null; try { rec = JSON.parse(sessionStorage.getItem(ST) || 'null'); sessionStorage.removeItem(ST); } catch (e) { /* none */ }
     if (!rec || rec.from.k !== there.k) rec = { keys: {} };
+    // ── reads (the page is laid out once, for all of them; any write before a read would lay it out again) ──
     // "See all": the page's title lands where the section heading was (so the title, its line and the wall are all on
     // screen and the preview only moves down a little as it grows); if the heading was out of view, the wall lands
     // exactly where the preview was
+    let dy = 0;
     if (!traverse && (here.k === 'renders' || here.k === 'gallery')) {
       const h = $('.hero .intro h1 .vt-t'), w = $('main .wall');
       const y = rec.head != null && h ? h.getBoundingClientRect().top + scrollY - Math.min(rec.head, innerHeight * .32) : rec.preview != null && w ? w.getBoundingClientRect().top + scrollY - rec.preview : null;
-      if (y != null) scrollTo(0, Math.max(0, y));
+      if (y != null) dy = Math.max(0, Math.min(y, document.documentElement.scrollHeight - innerHeight)) - scrollY;
     }
-    // the full pages' line and filter rise in as the page arrives (above the glass, never hidden under it)
-    if (here.k === 'renders' || here.k === 'gallery') {
-      [['vt-lede', $('.hero.sub .intro p')], ['vt-games', $('.hero.sub > .games')]].forEach(([n, el]) => {
-        if (!el || !seen(el)) return; el.style.viewTransitionName = n; el.style.viewTransitionClass = 'vt-enter'; named.push(el); });
-    }
-    // reads first (positions, shapes, line counts, the preview's edge), then the writes: interleaving them made the
-    // browser lay the page out again for every tile, on the first frame of the transition
-    const mine = slots(here), matched = new Set(), take = [];
+    // positions as they will be once scrolled by dy
+    const box = (el) => { const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, width: r.width, height: r.height, top: r.top - dy, bottom: r.bottom - dy }; };
+    const on = (b) => b.bottom > 0 && b.top < innerHeight && b.width > 0 && b.height > 0;
+    const enter = (here.k === 'renders' || here.k === 'gallery') ? [['vt-lede', $('.hero.sub .intro p')], ['vt-games', $('.hero.sub > .games')]].filter(([, el]) => el && on(box(el))) : [];
+    const mine = slots(here), take = [];
+    let tiles = 0;
     for (const [k, info] of Object.entries(rec.keys)) {
-      const el = mine.get(k);
+      const el = mine.get(k); if (!el || take.length > 40) continue;
+      const b = box(el), tile = k.startsWith('t-');
       // a tile may land just off screen when it grows into the wall (it slides out of view); coming home it must land
-      // on screen, or it is not carried
-      if (!el || !(k.startsWith('t-') && here.k !== 'home' ? near(el) : seen(el)) || take.length > 40) continue;
+      // whole, clear of the preview's soft edge, or it is not carried
+      if (tile && here.k === 'home' ? !on(b) || tiles >= MAXT()
+        : tile ? !(b.width > 0 && b.bottom > -innerHeight * .5 && b.top < innerHeight * 1.5) : !on(b)) continue;
       if (isText(k) && (norm(el.textContent) !== info.text || lines(el) !== info.lines)) continue;   // would not match: leaves with the page
-      const r = el.getBoundingClientRect();
-      if (info.ar && Math.abs(r.width / r.height / info.ar - 1) > .03) continue;                       // not the same shape: it would stretch
-      // the edge it wore (expand) or will wear (collapse)
-      take.push([k, info, el, k.startsWith('t-') ? (here.k === 'home' ? edgeOf(el) : info.edge) : null, r]);
+      if (info.ar && Math.abs(b.width / b.height / info.ar - 1) > .03) continue;                       // not the same shape: it would stretch
+      if (tile) tiles++;
+      take.push([k, info, el, b]);
     }
-    for (const [k, info, el, edge] of take) {
+    const grid = here.k === 'home' && tiles ? $((there.k === 'renders' ? '#art' : '#gallery') + ' .preview .grid') : null;
+    // ── writes ──
+    if (dy) scrollTo(0, scrollY + dy);
+    if (grid && on(box(grid))) veil(grid, 'in');
+    enter.forEach(([n, el]) => { el.style.viewTransitionName = n; el.style.viewTransitionClass = 'vt-enter'; named.push(el); });
+    const matched = new Set();
+    for (const [k, info, el] of take) {
       const im = imgOf(el);
       if (im && info.src) handoff(im, info.src);
       if (info.vt != null) {
@@ -355,9 +374,9 @@
           v.addEventListener('playing', () => v.classList.add('on'), { once: true });
         } else el.dataset.resume = info.vt.toFixed(3);   // a/media.js starts the loop from the frame shown
       }
-      name(el, k, edge); matched.add(k);
+      name(el, k); matched.add(k);
     }
-    camera(here, there, matched, rec, new Map(take.map(([k, , , , r]) => [k, r])));
+    return camera(here, there, matched, rec, new Map(take.map(([k, , , b]) => [k, b])));
   }
 
   // The camera (vt.css): the page around the carried pieces pushes in (See all) or pulls out (home again), aimed at
@@ -365,7 +384,9 @@
   // how far it travels (a short way is quick, a long way takes longer, never a slow start), in a small wave from the
   // block's centre. Pieces the old page named but this page could not take leave exactly as the old page does.
   function camera(here, there, matched, rec, at) {
-    const carried = [...matched].filter((k) => rec.keys[k] && rec.keys[k].r && at.has(k));
+    // aimed at the carried tiles (or, without tiles, every carried piece)
+    let carried = [...matched].filter((k) => rec.keys[k] && rec.keys[k].r && at.has(k));
+    if (carried.some((k) => k.startsWith('t-'))) carried = carried.filter((k) => k.startsWith('t-') || (rec.from.k !== 'home' && k.startsWith('h-')));
     const rects = carried.map((k) => [k, at.get(k)]).filter(([, r]) => r.bottom > 0 && r.top < innerHeight);
     let ox = innerWidth / 2, oy = innerHeight / 2;
     if (rects.length) {
@@ -373,13 +394,24 @@
       ox = (L + R) / 2; oy = Math.max(0, Math.min(innerHeight, (T + B) / 2));
     }
     html.style.setProperty('--vt-ox', ox.toFixed(0) + 'px'); html.style.setProperty('--vt-oy', oy.toFixed(0) + 'px');
-    for (const k of carried) {
-      const [x, y, w, h] = rec.keys[k].r, r = at.get(k);
-      const d = Math.hypot(r.left + r.width / 2 - (x + w / 2), r.top + r.height / 2 - (y + h / 2)) + Math.abs(r.width - w) * .5;
-      const dur = Math.round(Math.min(560, 360 + d * .16)), dl = Math.round(Math.min(50, Math.hypot(r.left + r.width / 2 - ox, r.top + r.height / 2 - oy) * .05));
-      css(`::view-transition-group(${k}){animation-duration:calc(${dur}ms * var(--vtk)) !important;animation-delay:calc(${dl}ms * var(--vtk)) !important}`);
-    }
     for (const k of Object.keys(rec.keys)) if (!matched.has(k)) css(`::view-transition-old(${k}){display:block !important;animation:var(--vt-out-anim) !important}`);
+    // each carried piece: its group keeps the new box's size and is scaled from the old box (vt.css gives the groups
+    // no animation of their own); timed by how far it travels, in a small wave from the block's centre
+    const k0 = parseFloat(getComputedStyle(html).getPropertyValue('--vtk')) || 1;
+    return [...matched].map((k) => {
+      const info = rec.keys[k], r = at.get(k); if (!r) return null;
+      const [x, y, w, h] = info.r || [r.left, r.top, r.width, r.height];
+      const d = Math.hypot(r.left + r.width / 2 - (x + w / 2), r.top + r.height / 2 - (y + h / 2)) + Math.abs(r.width - w) * .5;
+      return { k, from: `matrix(${(w / r.width).toFixed(5)}, 0, 0, ${(h / r.height).toFixed(5)}, ${x.toFixed(2)}, ${y.toFixed(2)})`,
+        duration: Math.round(Math.min(560, 360 + d * .16)) * k0, delay: Math.round(Math.min(50, Math.hypot(r.left + r.width / 2 - ox, r.top + r.height / 2 - oy) * .05)) * k0 };
+    }).filter(Boolean);
+  }
+  const EASE = 'cubic-bezier(.2, .75, .15, 1)';
+  function move(plan) {
+    for (const p of plan) {
+      try { html.animate([{ transform: p.from, offset: 0 }], { pseudoElement: `::view-transition-group(${p.k})`, duration: p.duration, delay: p.delay, easing: EASE, fill: 'backwards' }); }
+      catch (e) { /* that piece simply lands */ }
+    }
   }
 
   // the moving picture shows the image the old page had already decoded; responsive images come back afterwards
@@ -387,14 +419,15 @@
     const pic = im.parentElement, srcs = pic && pic.tagName === 'PICTURE' ? $$('source', pic) : [];
     const saved = { ss: im.getAttribute('srcset'), srcs: srcs.map((s) => s.getAttribute('srcset')) };
     srcs.forEach((s) => s.removeAttribute('srcset')); im.removeAttribute('srcset');
-    // shown at once, sharp (no fade-in from the placeholder: it is the picture the old page was already showing)
-    im.style.transition = 'none'; im.loading = 'eager'; im.decoding = 'sync'; im.src = src; im.classList.add('ld');
-    const lq = im.closest('.m') && im.closest('.m').querySelector('.lq'); if (lq) { lq.style.transition = 'none'; lq.style.visibility = 'hidden'; }
-    window.__vtDone.then(() => { im.style.transition = ''; if (lq) lq.style.transition = ''; });
+    // shown at once (no fade-in: it is the picture the old page was already showing), over the tile's unblurred
+    // placeholder (a/media.css .pre), so the tile is never empty while it decodes; the decode never holds a frame
+    const t = im.closest('.m'); if (t) t.classList.add('pre');
+    im.loading = 'eager'; im.decoding = 'async'; im.src = src; im.classList.add('ld');
     // the sharper file for this screen is loaded and decoded off the page first, then swapped in (swapping straight away
     // blanked the picture until the new file arrived)
     const back = () => {
-      const put = () => { srcs.forEach((s, i) => saved.srcs[i] && s.setAttribute('srcset', saved.srcs[i])); if (saved.ss) im.setAttribute('srcset', saved.ss); im.decoding = 'async'; };
+      window.__heavy('sharper picture');
+      const put = () => { srcs.forEach((s, i) => saved.srcs[i] && s.setAttribute('srcset', saved.srcs[i])); if (saved.ss) im.setAttribute('srcset', saved.ss); };
       try {
         const c = (pic && pic.tagName === 'PICTURE' ? pic : im).cloneNode(true), ci = c.tagName === 'IMG' ? c : c.querySelector('img');
         $$('source', c).forEach((s, i) => saved.srcs[i] && s.setAttribute('srcset', saved.srcs[i])); if (saved.ss) ci.setAttribute('srcset', saved.ss);
@@ -406,8 +439,8 @@
     };
     // a loop's frame stays until the loop itself is playing over it (else the poster would flash in between)
     const v = src.startsWith('data:') && im.closest('.m') && im.closest('.m').querySelector('video');
-    if (v) v.addEventListener('playing', () => setTimeout(back, 800), { once: true });
-    else window.__vtDone.then(() => setTimeout(back, 400));
+    if (v) v.addEventListener('playing', () => setTimeout(() => window.__quiet(back), 800), { once: true });
+    else window.__quiet(() => setTimeout(back, 400));
   }
 
   const ORDER = ['home', 'projects', 'proj', 'renders', 'gallery'];
@@ -433,8 +466,9 @@
     types(here, there, trav).forEach((t) => e.viewTransition.types.add(t));
   });
   addEventListener('pagereveal', (e) => {
-    if (!e.viewTransition) { done(); return; }
-    if (plain()) { e.viewTransition.ready.catch(() => {}); e.viewTransition.skipTransition(); done(); return; }
+    busy = true;
+    if (!e.viewTransition) { done(); requestAnimationFrame(release); return; }
+    if (plain()) { e.viewTransition.ready.catch(() => {}); e.viewTransition.skipTransition(); done(); requestAnimationFrame(release); return; }
     // frame rate watch: a transition that runs this slowly is worse than none, so the rest of the visit goes without
     let n = 0, t0 = 0, watching = true; const tick = (t) => { if (!watching) return; if (!t0) t0 = t; n++; requestAnimationFrame(tick); };
     e.viewTransition.ready.then(() => requestAnimationFrame(tick), () => {});
@@ -444,11 +478,11 @@
     const act = navigation.activation, from = act && act.from;
     if (from && from.url) {
       const here = page(location.href), there = page(from.url), trav = act.navigationType === 'traverse';
-      arrive(here, there, trav);
+      const plan = arrive(here, there, trav);
       types(there, here, trav).forEach((t) => e.viewTransition.types.add(t));
+      e.viewTransition.ready.then(() => move(plan), () => {});
     }
-    dispatchEvent(new Event('vt:start'));                                       // a/media.js holds its loops
-    e.viewTransition.finished.finally(() => { clear(); html.classList.remove('vt'); done(); dispatchEvent(new Event('vt:end')); });
+    e.viewTransition.finished.finally(() => { clear(); html.classList.remove('vt'); done(); idle(release); });
   });
   addEventListener('pageshow', (e) => { if (e.persisted) { clear(); html.classList.remove('vt'); } });   // back from the bfcache
 })();
