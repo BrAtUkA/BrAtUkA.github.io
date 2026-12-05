@@ -228,17 +228,22 @@
   // background), and the veil comes and goes by its opacity alone (vt.css): lifting as the tiles leave the preview,
   // settling as they land in it.
   const veils = [];
+  // The home previews' soft lower edge (a mask on the grid) during a transition: the grid's mask is cut into one piece
+  // per tile (the same gradient, at the same place on screen, so nothing changes to the eye), and each tile carries its
+  // piece as it moves: a tile's picture is captured with its own edge and loses it as it hands over to the other page's
+  // picture. (A shade drawn over the grid instead stayed where the grid was and darkened the pieces flying through it.)
   function veil(g, mode) {
     const F = parseFloat(getComputedStyle(g.parentElement).getPropertyValue('--fade')) || 200;
-    let bg = '';
-    for (let n = g; n && !bg; n = n.parentElement) { const c = getComputedStyle(n).backgroundColor; if (c && !/^rgba\(.*,\s*0\)$|^transparent$/.test(c)) bg = c; }
-    const c = (bg || 'rgb(6, 4, 5)').match(/[\d.]+/g).slice(0, 3).join(' ');
-    const v = document.createElement('div'); v.setAttribute('aria-hidden', 'true');
-    v.style.cssText = `position:absolute;left:0;right:0;bottom:0;height:${F}px;pointer-events:none;z-index:1;` +
-      `background:linear-gradient(180deg, rgb(${c} / 0) 0, rgb(${c} / .82) calc(100% - 46px), rgb(${c} / 1) 100%);view-transition-name:vt-veil;view-transition-class:vt-veil-${mode}`;
-    veils.push([g, v, g.style.position]);
-    if (getComputedStyle(g).position === 'static') g.style.position = 'relative';
-    g.style.webkitMaskImage = g.style.maskImage = 'none'; g.appendChild(v);
+    const gb = g.getBoundingClientRect(), H = gb.height;
+    const tiles = [...g.querySelectorAll(':scope > .m, :scope > * > .m')].filter((t) => !t.hidden);
+    for (const t of tiles) {
+      const b = t.getBoundingClientRect(), top = b.top - gb.top;
+      if (top + b.height <= H - F) continue;                          // above the edge: untouched
+      const m = `linear-gradient(180deg, #000 ${(H - F - top).toFixed(1)}px, rgba(0,0,0,.18) ${(H - 46 - top).toFixed(1)}px, transparent ${(H - top).toFixed(1)}px)`;
+      t.style.webkitMaskImage = t.style.maskImage = m;
+      veils.push(t);
+    }
+    veils.push(g); g.style.webkitMaskImage = g.style.maskImage = 'none';
   }
 
   const named = [];
@@ -251,7 +256,7 @@
   };
   const clear = () => {
     named.splice(0).forEach((el) => { el.style.viewTransitionName = ''; el.style.viewTransitionClass = ''; });
-    veils.splice(0).forEach(([g, v, pos]) => { v.remove(); g.style.webkitMaskImage = g.style.maskImage = ''; g.style.position = pos; });
+    veils.splice(0).forEach((el) => { el.style.webkitMaskImage = el.style.maskImage = ''; });
     if (dyn) { dyn.remove(); dyn = null; }
     ['--vt-ox', '--vt-oy'].forEach((v) => html.style.removeProperty(v));
   };
@@ -415,15 +420,19 @@
     html.style.setProperty('--vt-ox', ox.toFixed(0) + 'px'); html.style.setProperty('--vt-oy', oy.toFixed(0) + 'px');
     for (const k of Object.keys(rec.keys)) if (!matched.has(k)) css(`::view-transition-old(${k}){display:block !important;animation:var(--vt-out-anim) !important}`);
     // each carried piece: its group keeps the new box's size and is scaled from the old box (vt.css gives the groups
-    // no animation of their own); timed by how far it travels, in a small wave from the block's centre
+    // no animation of their own). All of them on one timing, set by the longest way any of them travels: the pieces
+    // move as one arrangement, so none overtakes or overlaps another on the way (separate timings let a quicker tile
+    // slide over a slower one, two half-faded pictures over each other).
     const k0 = parseFloat(getComputedStyle(html).getPropertyValue('--vtk')) || 1;
-    return [...matched].map((k) => {
+    const plan = [...matched].map((k) => {
       const info = rec.keys[k], r = at.get(k); if (!r) return null;
       const [x, y, w, h] = info.r || [r.left, r.top, r.width, r.height];
       const d = Math.hypot(r.left + r.width / 2 - (x + w / 2), r.top + r.height / 2 - (y + h / 2)) + Math.abs(r.width - w) * .5;
-      return { k, el: mine(k), from: `matrix(${(w / r.width).toFixed(5)}, 0, 0, ${(h / r.height).toFixed(5)}, ${x.toFixed(2)}, ${y.toFixed(2)})`,
-        duration: Math.round(Math.min(560, 360 + d * .16)) * k0, delay: Math.round(Math.min(50, Math.hypot(r.left + r.width / 2 - ox, r.top + r.height / 2 - oy) * .05)) * k0 };
+      return { k, el: mine(k), d, from: `matrix(${(w / r.width).toFixed(5)}, 0, 0, ${(h / r.height).toFixed(5)}, ${x.toFixed(2)}, ${y.toFixed(2)})` };
     }).filter(Boolean);
+    const D = Math.round(Math.min(560, 360 + Math.max(0, ...plan.map((p) => p.d)) * .16)) * k0;
+    plan.forEach((p) => { p.duration = D; p.delay = 0; });
+    return plan;
   }
   const EASE = 'cubic-bezier(.2, .75, .15, 1)';
   // each piece hands over from the old page's pixels to its own once its picture is decoded (at most 200 ms in: a
@@ -491,20 +500,8 @@
     leave(here, there);
     types(here, there, trav).forEach((t) => e.viewTransition.types.add(t));
   });
-  // Scrolling is locked while a page transition runs (about half a second). The moving pieces are drawn over the page,
-  // each flying to its piece's live place: a scroll moves those places mid-flight, the flight and the scroll cancel
-  // out, and a piece seems to stop. Following the scroll smoothly would mean steering every piece from script each
-  // frame, the main-thread work that made transitions stutter. A scroll in that half second is dropped, not replayed.
-  const LOCK_KEYS = new Set(['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', ' ', 'End', 'Home']);
-  const lockEv = (e) => {
-    if (e.type === 'keydown' && (!LOCK_KEYS.has(e.key) || /^(INPUT|TEXTAREA|SELECT)$/.test((e.target && e.target.tagName) || ''))) return;
-    if (e.cancelable) e.preventDefault();
-  };
-  // (listening only while a transition runs: a page that can cancel scrolling makes the browser wait for it before
-  // every scroll, which would cost smoothness the rest of the time)
-  let locked = false;
-  const lockOn = () => { if (locked) return; locked = true; ['wheel', 'touchmove', 'keydown'].forEach((t) => addEventListener(t, lockEv, { passive: false, capture: true })); };
-  const lockOff = () => { if (!locked) return; locked = false; ['wheel', 'touchmove', 'keydown'].forEach((t) => removeEventListener(t, lockEv, { capture: true })); };
+  // Scrolling stays live while a page transition runs: Chrome steers each moving piece to its piece's live place every
+  // frame, so a scroll mid-flight is followed and every piece lands where its piece is.
   addEventListener('pagereveal', (e) => {
     busy = true;
     if (!e.viewTransition) { done(); requestAnimationFrame(release); return; }
@@ -514,7 +511,7 @@
     e.viewTransition.ready.then(() => requestAnimationFrame(tick), () => {});
     e.viewTransition.finished.finally(() => { watching = false; const ms = performance.now() - (t0 || performance.now()), k = parseFloat(getComputedStyle(html).getPropertyValue('--vtk')) || 1;
       if (t0 && k === 1 && ms > 300 && ms < 2500 && document.visibilityState === 'visible' && n / (ms / 1000) < 20) { try { if (sessionStorage.getItem('glforce') !== '1') sessionStorage.setItem('vt-plain', '1'); } catch (er) {} } });   // (not in the ?gl=force test mode)
-    html.classList.add('vt'); lockOn();
+    html.classList.add('vt');
     const act = navigation.activation, from = act && act.from;
     if (from && from.url) {
       const here = page(location.href), there = page(from.url), trav = act.navigationType === 'traverse';
@@ -522,7 +519,7 @@
       types(there, here, trav).forEach((t) => e.viewTransition.types.add(t));
       e.viewTransition.ready.then(() => move(plan), () => {});
     }
-    e.viewTransition.finished.finally(() => { clear(); html.classList.remove('vt'); lockOff(); done(); idle(release); });
+    e.viewTransition.finished.finally(() => { clear(); html.classList.remove('vt'); done(); idle(release); });
   });
-  addEventListener('pageshow', (e) => { if (e.persisted) { clear(); html.classList.remove('vt'); lockOff(); } });   // back from the bfcache
+  addEventListener('pageshow', (e) => { if (e.persisted) { clear(); html.classList.remove('vt'); } });   // back from the bfcache
 })();
