@@ -601,14 +601,22 @@
     };
     if (reduce) return land();
     if (onScreen) {
-      const s0 = edgeS, go = (S, D) => morph(el, S, tileState(t.getBoundingClientRect(), f), D, EASE_OUT, land);
-      go(from, 520);
+      // One glide, never restarted, to where the tile was when it began. A scroll meanwhile (the page stays live) is added
+      // on top, in step with the glide: none of it at the start (the picture is where the viewer was), all of it at the
+      // end, so the picture lands exactly on its tile wherever the page has been scrolled to. (Restarting the glide
+      // towards the tile's new place on every scroll event made it hold and lurch.)
+      const s0 = edgeS, y0 = scrollY;
+      morph(el, from, tileState(r, f), 520, EASE_OUT, land);
       if (ed) edgeRun(ed, k => s0 + (1 - s0) * Math.max(0, (EASE_OUT(k) - .35) / .65), 520);     // the soft edge grows in with the glide
-      // the page scrolled during the glide: carry on from where it is, towards where the tile is now
-      let pend = 0;
-      const onScroll = () => { if (pend || !el.__anim) return; pend = requestAnimationFrame(() => { pend = 0; const m = el.__anim; if (!m || my !== token) return; go(livePose(el), Math.max(60, m.D - (m.a.currentTime || 0))); }); };
-      addEventListener('scroll', onScroll, {passive: true});
-      offScroll = () => { removeEventListener('scroll', onScroll); cancelAnimationFrame(pend); offScroll = null; };
+      let raf = 0;
+      const follow = () => {                       // (after the glide, while the picture hands over to its tile: all of it)
+        if (!el.isConnected || my !== token) { raf = 0; return; }
+        const m = el.__anim, k = m ? m.ease(Math.min(1, (m.a.currentTime || 0) / m.D)) : 1, dy = scrollY - y0;
+        el.style.translate = dy ? `0 ${(-dy * k).toFixed(2)}px` : '';
+        raf = requestAnimationFrame(follow);
+      };
+      raf = requestAnimationFrame(follow);
+      offScroll = () => { cancelAnimationFrame(raf); el.style.translate = ''; offScroll = null; };
     } else {                                        // its tile is elsewhere: fade away where it is, about its centre
       const to = {x: from.x + from.w * .02, y: from.y + from.h * .02, w: from.w * .96, h: from.h * .96, sc: from.sc * .96};
       morph(el, from, to, 340, EASE_OUT, () => { unhide(t); release(el); el.remove(); finish(); });

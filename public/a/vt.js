@@ -491,33 +491,20 @@
     leave(here, there);
     types(here, there, trav).forEach((t) => e.viewTransition.types.add(t));
   });
-  // Scrolling while a transition runs: the moving pieces are pictures drawn over the page, each flying to where its
-  // piece was when the transition began; a scroll moves the page under them, so they would jump, seem to stop, and
-  // land in the wrong place. So a scroll (wheel, finger, keys) is owed while the transition runs (about half a
-  // second) and made the moment it lands, smoothly, by the same amount: nothing is lost, the flight is never broken.
-  let owed = 0, holding = false, ty = null;
-  const KEYS = { ArrowDown: 40, ArrowUp: -40, PageDown: .9, PageUp: -.9, ' ': .9, End: 1e6, Home: -1e6 };
-  const hold = (e) => {
-    if (!holding) return;
-    if (e.type === 'wheel') owed += e.deltaY * (e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? innerHeight : 1);
-    else if (e.type === 'touchstart') { ty = e.touches[0] ? e.touches[0].clientY : null; return; }
-    else if (e.type === 'touchmove') { const y = e.touches[0] ? e.touches[0].clientY : null; if (y != null && ty != null) owed += ty - y; ty = y; }
-    else if (e.type === 'keydown') {
-      const k = KEYS[e.key]; if (k == null || e.altKey || e.ctrlKey || e.metaKey || /^(INPUT|TEXTAREA|SELECT)$/.test((e.target && e.target.tagName) || '')) return;
-      owed += Math.abs(k) < 2 ? k * innerHeight * (e.shiftKey && e.key === ' ' ? -1 : 1) : k;
-    }
+  // Scrolling is locked while a page transition runs (about half a second). The moving pieces are drawn over the page,
+  // each flying to its piece's live place: a scroll moves those places mid-flight, the flight and the scroll cancel
+  // out, and a piece seems to stop. Following the scroll smoothly would mean steering every piece from script each
+  // frame, the main-thread work that made transitions stutter. A scroll in that half second is dropped, not replayed.
+  const LOCK_KEYS = new Set(['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', ' ', 'End', 'Home']);
+  const lockEv = (e) => {
+    if (e.type === 'keydown' && (!LOCK_KEYS.has(e.key) || /^(INPUT|TEXTAREA|SELECT)$/.test((e.target && e.target.tagName) || ''))) return;
     if (e.cancelable) e.preventDefault();
   };
   // (listening only while a transition runs: a page that can cancel scrolling makes the browser wait for it before
   // every scroll, which would cost smoothness the rest of the time)
-  const EV = [['wheel', false], ['touchmove', false], ['keydown', false], ['touchstart', true]];
-  const holdOn = () => { if (holding) return; holding = true; owed = 0; ty = null; EV.forEach(([t, p]) => addEventListener(t, hold, { passive: p, capture: true })); };
-  const holdOff = () => {
-    if (!holding) return; holding = false;
-    EV.forEach(([t]) => removeEventListener(t, hold, { capture: true }));
-    if (Math.abs(owed) > 2) scrollBy({ top: owed, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
-    owed = 0;
-  };
+  let locked = false;
+  const lockOn = () => { if (locked) return; locked = true; ['wheel', 'touchmove', 'keydown'].forEach((t) => addEventListener(t, lockEv, { passive: false, capture: true })); };
+  const lockOff = () => { if (!locked) return; locked = false; ['wheel', 'touchmove', 'keydown'].forEach((t) => removeEventListener(t, lockEv, { capture: true })); };
   addEventListener('pagereveal', (e) => {
     busy = true;
     if (!e.viewTransition) { done(); requestAnimationFrame(release); return; }
@@ -527,7 +514,7 @@
     e.viewTransition.ready.then(() => requestAnimationFrame(tick), () => {});
     e.viewTransition.finished.finally(() => { watching = false; const ms = performance.now() - (t0 || performance.now()), k = parseFloat(getComputedStyle(html).getPropertyValue('--vtk')) || 1;
       if (t0 && k === 1 && ms > 300 && ms < 2500 && document.visibilityState === 'visible' && n / (ms / 1000) < 20) { try { if (sessionStorage.getItem('glforce') !== '1') sessionStorage.setItem('vt-plain', '1'); } catch (er) {} } });   // (not in the ?gl=force test mode)
-    html.classList.add('vt'); holdOn();
+    html.classList.add('vt'); lockOn();
     const act = navigation.activation, from = act && act.from;
     if (from && from.url) {
       const here = page(location.href), there = page(from.url), trav = act.navigationType === 'traverse';
@@ -535,7 +522,7 @@
       types(there, here, trav).forEach((t) => e.viewTransition.types.add(t));
       e.viewTransition.ready.then(() => move(plan), () => {});
     }
-    e.viewTransition.finished.finally(() => { clear(); html.classList.remove('vt'); holdOff(); done(); idle(release); });
+    e.viewTransition.finished.finally(() => { clear(); html.classList.remove('vt'); lockOff(); done(); idle(release); });
   });
-  addEventListener('pageshow', (e) => { if (e.persisted) { clear(); html.classList.remove('vt'); holdOff(); } });   // back from the bfcache
+  addEventListener('pageshow', (e) => { if (e.persisted) { clear(); html.classList.remove('vt'); lockOff(); } });   // back from the bfcache
 })();
