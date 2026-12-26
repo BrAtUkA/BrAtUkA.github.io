@@ -5,7 +5,7 @@
      Sky.mix(a, b, t)      one look on its way to another
      Sky.painter(canvas)   null without WebGL2, else {draw(look, seconds, w, h, dpr, touch), lost()}; draw says whether
                            there was anything to draw with yet. over: a shader of what lies on the sky (his card). The sky is then drawn aside, and again only
-                           when it has moved on; `over` reads it as u_sheet, and a picture of its own (picture(canvas)) as u_ink
+                           when it has moved on; `over` reads it as u_sheet, and one of its own pictures (picture({name: canvas})) as u_ink
      new Sky.Touch()       the pointer as the sky feels it: step(dt, target or null) */
 (() => {
   const hex = c => [c >> 16 & 255, c >> 8 & 255, c & 255].map(v => v / 255);
@@ -157,7 +157,7 @@ void main() {
   function painter(canvas, {fade = 1, page = [0, 0, 0], parts = false, over = null} = {}) {        // parts: it can part (draw's last argument), and what is behind it shows
     const gl = canvas.getContext('webgl2', {antialias: false, alpha: parts || !!over, depth: false, powerPreference: 'low-power'}); if (!gl) return null;
     let P = null, small = null, fbo = null, tw = 0, th = 0, drawing = null;
-    let sheet = null, sheetFbo = null, sheetAt = '';
+    let sheet = null, sheetFbo = null, sheetAt = '', used = [1, 1]; const sharp = over && gl.getExtension('EXT_texture_filter_anisotropic');
     // compiled in the background where the browser can: asking how it went any sooner would hold the page up for it
     const later = gl.getExtension('KHR_parallel_shader_compile');
     const program = frag => {
@@ -167,7 +167,7 @@ void main() {
         if (ok) return ok > 0; if (later && !gl.getProgramParameter(p, later.COMPLETION_STATUS_KHR)) return false;
         if (!gl.getProgramParameter(p, gl.LINK_STATUS)) { ok = -1; if (!gl.isContextLost()) console.warn('sky', hs.map(h => gl.getShaderInfoLog(h)).join(' ')); return false; }
         for (let i = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS) - 1; i >= 0; i--) { const n = gl.getActiveUniform(p, i).name; u[n] = gl.getUniformLocation(p, n); } ok = 1; return true;
-      }, set(o) { for (const k in o) { const v = o[k], l = u['u_' + k]; if (l === undefined) continue; if (typeof v === 'number') gl.uniform1f(l, v); else gl['uniform' + v.length + 'fv'](l, v); } }};
+      }, set(o) { for (const k in o) { const v = o[k], l = u['u_' + k]; if (l === undefined) continue; if (typeof v === 'string') continue; if (typeof v === 'number') gl.uniform1f(l, v); else gl['uniform' + v.length + 'fv'](l, v); } }};
     };
     const texture = (w, h, data, filter) => { const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, data); for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, k, gl.CLAMP_TO_EDGE); for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, k, filter); return t; };
     function build() {
@@ -175,28 +175,29 @@ void main() {
       gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
       P = {clouds: program(CLOUDS), sky: program(SKY), brush: texture(258, 258, brush, gl.LINEAR), grain: texture(256, 256, grain, gl.NEAREST)}; fbo = gl.createFramebuffer(); sheetAt = ''; if (over) { P.over = program(over); sheet = null; sheetFbo = gl.createFramebuffer(); } if (drawing) show(drawing);
     }
-    function show(c) { drawing = c; if (!P) return; P.ink = P.ink || texture(1, 1, null, gl.LINEAR); gl.bindTexture(gl.TEXTURE_2D, P.ink); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, c); }
+    function show(c) { drawing = c; if (!P) return; for (const k in c) { const t = P['ink_' + k] = P['ink_' + k] || texture(1, 1, null, gl.LINEAR); gl.bindTexture(gl.TEXTURE_2D, t); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, c[k]); gl.generateMipmap(gl.TEXTURE_2D); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); if (sharp) gl.texParameterf(gl.TEXTURE_2D, sharp.TEXTURE_MAX_ANISOTROPY_EXT, 4); } }
     try { build(); } catch (e) { console.warn('sky', e.message); return null; }
     canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); P = null; }); canvas.addEventListener('webglcontextrestored', () => { try { build(); } catch (e) {} });
     return {
       lost: () => !P, picture: show,
       draw(L, clock, w, h, dpr, touch, parting, only, more) {        // parting: {at: [x, y], by: 0 to 1}; only: the clouds alone, 0 to 1
         if (!P || w < 1 || h < 1 || !P.clouds.ready() || !P.sky.ready() || (over && !P.over.ready())) return false;
-        const D = dpr, side = over ? Math.min(dpr, more.fine || 2) : 0, moved = over && `${clock} ${w} ${h} ${side} ${L.band} ${L.turn}`; if (over && (moved === sheetAt && !(touch && touch.here > .01))) return finish(); if (over) dpr = side;
+        const moved = over && `${clock} ${w} ${h} ${dpr} ${L.band} ${L.turn}`; if (over && moved === sheetAt && !(touch && touch.here > .01)) return finish();
         const M = map(w, h, L), t = (L.start + clock * L.speed) * .85;
         if (M.W > tw || M.H > th) { tw = Math.max(tw, Math.ceil(M.W / 64) * 64); th = Math.max(th, Math.ceil(M.H / 64) * 64); if (small) gl.deleteTexture(small); small = texture(tw, th, null, gl.LINEAR); gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, small, 0); }
         const now = [t, w, h, tw, th, L.turn, L.band, L.depth, L.scale, L.swirl, L.distortion].join();      // only its colours changed: the clouds of a moment ago are still right
         if (now !== P.clouds.was) { P.clouds.was = now; gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); gl.viewport(0, 0, M.W, M.H); gl.useProgram(P.clouds.p);
         P.clouds.set({from: M.bendFrom, across: M.bendAcross, down: M.bendDown, sky: M.m.from, lit: M.l.from, split: M.split, split2: M.split2, time: t, wind: L.swirl / 100 * .36, nscale: M.scale}); gl.drawArrays(gl.TRIANGLES, 0, 3); }
-        const pw = Math.ceil(w * dpr), ph = Math.ceil(h * dpr); if (over) { if (!sheet || sheet.w !== pw || sheet.h !== ph) { if (sheet) gl.deleteTexture(sheet.t); sheet = {t: texture(pw, ph, null, gl.LINEAR), w: pw, h: ph}; gl.bindFramebuffer(gl.FRAMEBUFFER, sheetFbo); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, sheet.t, 0); } gl.bindFramebuffer(gl.FRAMEBUFFER, sheetFbo); gl.viewport(0, 0, pw, ph); } else { gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, canvas.height - ph, pw, ph); } gl.useProgram(P.sky.p);
+        const pw = Math.ceil(w * dpr), ph = Math.ceil(h * dpr); if (over) { if (!sheet || sheet.w < pw || sheet.h < ph) { const sw = Math.max(pw, sheet ? sheet.w : 0), sh = Math.max(ph, sheet ? sheet.h : 0); if (sheet) gl.deleteTexture(sheet.t); sheet = {t: texture(sw, sh, null, gl.LINEAR), w: sw, h: sh}; gl.bindFramebuffer(gl.FRAMEBUFFER, sheetFbo); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, sheet.t, 0); } gl.bindFramebuffer(gl.FRAMEBUFFER, sheetFbo); gl.viewport(0, 0, pw, ph); } else { gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, canvas.height - ph, pw, ph); } gl.useProgram(P.sky.p);
         const S = r => [r[0] / tw, r[1] / th, r[2] / tw, r[3] / th];
         P.sky.set({from: M.from, across: M.across, down: M.down, view: [w, h], bendAt: S(M.bendAt), skyAt: S(M.m.at), litAt: S(M.l.at), bendIn: S(M.bendIn), skyIn: S(M.m.within), litIn: S(M.l.within), main: L.main, low: L.low, mid: L.mid, high: L.high, glow: L.glow, page,
           brushA: weights(t * .3), brushB: weights(t * .4 + 1.5), fade, warp: M.warp, flip: (Math.sin(t) + 1) / 2, film: L.grain / 200, front: L.front, relief: L.relief, pointer: touch ? touch.at : [0, 0], vel: touch ? touch.v : [0, 0], touch: touch ? touch.here : 0, radius: M.radius, dpr, top: over ? ph : canvas.height, eye: parting ? parting.at : [0, 0], part: parting ? parting.by : 0, only: only || 0});
         [[P.sky.u.u_clouds, small], [P.sky.u.u_brush, P.brush], [P.sky.u.u_grain, P.grain]].forEach(([l, x], i) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, x); gl.uniform1i(l, i); }); gl.activeTexture(gl.TEXTURE0);
-        gl.drawArrays(gl.TRIANGLES, 0, 3); if (over) { sheetAt = moved; return finish(); } return true;
+        gl.drawArrays(gl.TRIANGLES, 0, 3); if (over) { sheetAt = moved; used = [w * dpr / sheet.w, h * dpr / sheet.h]; return finish(); } return true;
         function finish() {
-          gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, canvas.width, canvas.height); gl.useProgram(P.over.p); P.over.set({...more, view: [w, h], dpr: D, top: canvas.height}); const u = P.over.u;
-          [[u.u_sheet, sheet.t], [u.u_ink, P.ink]].forEach(([l, x], i) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, x || P.grain); gl.uniform1i(l, i); }); gl.activeTexture(gl.TEXTURE0); gl.drawArrays(gl.TRIANGLES, 0, 3); return true;
+          gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, canvas.width, canvas.height); gl.useProgram(P.over.p); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); if (more.only_) { const [l, t, r, b] = more.only_, D = more.sharp, x = Math.max(0, Math.floor(l * D)), y = Math.max(0, Math.floor(canvas.height - b * D)); gl.enable(gl.SCISSOR_TEST); gl.scissor(x, y, Math.max(1, Math.ceil(r * D) - x), Math.max(1, Math.ceil(canvas.height - t * D) - y)); }      // only where there is something
+          P.over.set({...more, used, dpr: more.sharp, top: canvas.height}); const u = P.over.u;
+          [[u.u_sheet, sheet.t], [u.u_ink, P['ink_' + more.read]]].forEach(([l, x], i) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, x || P.grain); gl.uniform1i(l, i); }); gl.activeTexture(gl.TEXTURE0); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.disable(gl.SCISSOR_TEST); return true;
         }
       },
     };

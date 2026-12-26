@@ -1,0 +1,21 @@
+/* The way to get Semwise: one markup (gen_semwise.py, get), four looks to choose from by data-button. When one is picked the
+   others go. No words are ever scaled, and a mouse leaving leaves nothing half done. */
+.get{--h:60px;position:relative;display:inline-flex;align-items:center;justify-content:center;gap:calc(var(--h)*.17);height:var(--h);padding:0 calc(var(--h)*.5) 0 calc(var(--h)*.42);border-radius:var(--h);text-decoration:none;white-space:nowrap;font-family:Geist,system-ui,sans-serif;font-weight:500;font-size:calc(var(--h)*.32);line-height:1.3;letter-spacing:-.025em;color:#081230;background:#fff;box-shadow:0 1px 1px rgba(3,14,60,.18),0 12px 34px rgba(3,14,60,.24);-webkit-tap-highlight-color:transparent;transition:background-color .2s}
+.get.small{--h:48px;box-shadow:0 1px 1px rgba(2,8,40,.24),0 8px 26px rgba(2,8,40,.36)}.get.large{--h:clamp(62px,5vw,78px)}
+@media(max-width:860px) and (orientation:portrait){.get{--h:58px}.get.small{--h:47px}.get.large{--h:64px}}@media(max-height:520px){.get{--h:50px}.get.large{--h:54px}}
+.get i{display:inline-block;font-style:normal}.g-cap svg{display:block;width:calc(var(--h)*.42);height:auto;fill:currentColor}.g-ic,.g-b,.g-go{display:none}.g-w{position:relative;display:block}
+@media(hover:hover){.get:hover{background:#dfeaff}}.get:active{background:#cbdcff}
+
+/* b: under a mouse the words roll over */
+[data-button=b] .get:hover{background:#fff}[data-button=b] .g-w{display:grid;overflow:clip;overflow-clip-margin:0;text-align:left}[data-button=b] :is(.g-a,.g-b){grid-area:1/1;display:block}[data-button=b] .g-w i{transition:transform .5s cubic-bezier(.3,.9,.25,1);transition-delay:calc(var(--i)*14ms)}[data-button=b] .g-b i{transform:translateY(112%)}[data-button=b] .g-b{text-align:center}[data-button=b] .g-b i:first-child{text-transform:uppercase}
+@media(hover:hover){[data-button=b] .get:hover .g-a i{transform:translateY(-112%)}[data-button=b] .get:hover .g-b i{transform:none}}
+
+/* c: a window on the morning */
+[data-button=c] .get{padding:0 calc(var(--h)*.58) 0 calc(var(--h)*.5);color:#050f2e;background:#fff;overflow:clip;isolation:isolate}[data-button=c] .get::before{content:"";position:absolute;z-index:-1;inset:3px;border-radius:inherit;background:linear-gradient(rgba(255,255,255,.17),rgba(255,255,255,.17)),#9cc4f6 url(morning.webp) 4% 40%/calc(var(--h)*4.9) auto;transition:background-position 1.6s cubic-bezier(.2,.7,.2,1)}
+[data-button=c] .g-w{font-weight:600}@media(hover:hover){[data-button=c] .get:hover{background:#fff}[data-button=c] .get:hover::before{background-position:0 0,46% 52%}}
+
+/* d: the app itself, as a phone lists it */
+[data-button=d] .get{--p:calc(var(--h)*.16);height:calc(var(--h)*1.22);padding:0 calc(var(--p)*1.3) 0 var(--p);gap:calc(var(--h)*.2);border-radius:calc(var(--h)*.42);color:#fff;background:#0b0e15;box-shadow:0 0 0 1px rgba(255,255,255,.1),0 14px 38px rgba(2,6,30,.4)}
+[data-button=d] .g-cap{display:none}[data-button=d] .g-ic{display:block;width:calc(var(--h)*.9)}[data-button=d] .g-ic svg{display:block;width:100%;height:auto}[data-button=d] .g-w{display:grid;text-align:left}[data-button=d] .g-a{font-weight:600}[data-button=d] .g-a i:nth-child(-n+4){display:none}[data-button=d] .g-b{display:block;font-size:.76em;font-weight:400;color:#a9b2c4;letter-spacing:-.01em}[data-button=d] .g-b i:first-child{text-transform:uppercase}
+[data-button=d] .g-go{display:grid;place-items:center;height:calc(var(--h)*.62);padding:0 calc(var(--h)*.32);margin-left:calc(var(--h)*.3);border-radius:var(--h);background:#4f90ff;color:#061433;font-weight:600;font-size:.86em;transition:background-color .2s}@media(hover:hover){[data-button=d] .get:hover .g-go{background:#8ab5ff}}[data-button=d] .get:active .g-go{background:#fff}
+[data-button=d] .get.small{height:calc(var(--h)*1.16)}[data-button=d] .get.small .g-go{margin-left:calc(var(--h)*.14)}
