@@ -1,13 +1,11 @@
-/* BrAtUkA's card (a/card.js): the row in the page, and the card over it. Everything inside is drawn; this only places it. */
-.bc{position:relative;height:96px;width:100%;cursor:pointer;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;border-radius:16px;touch-action:manipulation}
-.bc:focus-visible{outline:2px solid #ff3a4e;outline-offset:4px}.bc.out{cursor:default}
-.bc-card{position:absolute;left:0;top:0;width:100%;height:100%;--r:16px;transition:none}.bc>.bc-card{transition:transform .12s ease-out}
-.bc-f{position:absolute;inset:0;border-radius:var(--r);overflow:hidden;background:linear-gradient(200deg,#8e949f,#8a2a35 55%,#15181e);contain:paint;backface-visibility:visible}
-.bc-in{position:absolute;inset:0}.bc-in canvas{position:absolute;left:0;top:0;display:block;max-width:none}.bc-sky{opacity:0;transition:opacity .5s}.bc-sky.on{opacity:1}
-.bc-e,.bc-sh{position:absolute;inset:0;border-radius:var(--r);opacity:0}.bc-e{background:#c61728}.bc-sh{box-shadow:0 0 52px 4px #0000008c}
-.bc-links{position:absolute;right:14px;bottom:10.2px;display:flex;align-items:center;gap:2px;transform-origin:100% 100%}.bc-links[hidden]{display:none}
-.bc-links a{display:flex;align-items:center;gap:6px;padding:0 10px;height:40px;border-radius:12px;color:#f2f3f6;transition:background-color .18s;-webkit-user-drag:none}.bc-links a:hover{background:#ffffff1c}.bc-links a:active{background:#ffffff30}.bc-links a:focus-visible{outline:2px solid #fff;outline-offset:-3px}
-.bc-links svg{display:block;fill:currentColor;overflow:visible}.bc-links .d{fill:#00000073}
-.bc-links .bc-go{width:13px;height:13px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;transition:transform .18s cubic-bezier(.34,1.56,.64,1)}.bc-links a:hover .bc-go,.bc-links a:active .bc-go{transform:translate(2px,-2px)}
+/* BrAtUkA's card (a/card.js), lying in the page and over it. Everything on it is one drawing; this only places it. */
+.bc{position:relative;cursor:pointer;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;border-radius:22px;touch-action:manipulation}
+.bc:focus-visible{outline:2px solid #fff;outline-offset:10px}.bc.out{cursor:default}
+.bc-card{position:absolute;left:0;top:0;--r:22px}
+.bc-f,.bc-e{position:absolute;inset:0;border-radius:var(--r);will-change:transform}.bc-sh{position:absolute;will-change:transform;pointer-events:none}
+.bc-f canvas{position:absolute;inset:0;width:100%;height:100%;display:block;opacity:0;transition:opacity .4s}.bc.on canvas,.bc-lay canvas,.bc.plain canvas{opacity:1}
+.bc:not(.on) .bc-f{background:linear-gradient(200deg,#8e949f,#8a2a35 55%,#15181e)}
+.bc-e{background:#c61728;visibility:hidden}
+.bc-links[hidden]{display:none}.bc-links a{position:absolute;transition:background-color .18s;-webkit-user-drag:none}.bc-links a:hover{background:#ffffff1c}.bc-links a:active{background:#ffffff30}.bc-links a:focus-visible{outline:2px solid #fff;outline-offset:-3px}
 .bc-lay{position:fixed;inset:0;z-index:200;overflow:hidden}.bc-dim{position:absolute;inset:0;background:#000;opacity:0;cursor:pointer}
-.bc-lay .bc-card{width:0;height:0;cursor:grab;touch-action:none;-webkit-user-select:none;user-select:none;outline:0;will-change:transform}.bc-lay .bc-card:active{cursor:grabbing}.bc-lay[data-keys] .bc-card:focus-visible .bc-f{outline:2px solid #ffffffb0;outline-offset:3px}
+.bc-lay .bc-card{cursor:grab;touch-action:none;-webkit-user-select:none;user-select:none;outline:0}.bc-lay .bc-card:active{cursor:grabbing}.bc-lay[data-keys] .bc-card:focus-visible .bc-f{outline:2px solid #ffffffb0;outline-offset:3px}

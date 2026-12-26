@@ -1,175 +1,217 @@
-// Semwise's page: the cards on the landing and what each opens, the sky's day, and the scenes under them. Built by
-// scripts/gen_semwise.py; how it all should behave is in docs/semwise/PLAN.md.
+// Semwise's page, first half: the sky's day, the cards on the landing, what each opens, and the way to get it.
+// scenes.js is the rest. Built by scripts/gen_semwise.py; how it should all behave is in docs/semwise/PLAN.md.
 //
 // Rules this file keeps:
 //   - Nothing on the landing answers the pointer but the one card under it: it turns to face you, and that is all.
 //   - A card isn't tilted by hand. It is turned by where it hangs, as if all were flying out of the word.
-//   - What opens is one movement on one spring: the card, the panel growing from under it, and the words.
-//   - Scrolling is never held. The scenes read where the page is; they don't move it.
+//   - No two cards touch at rest, nor any the words. So one that is picked up can come to the front unseen.
+//   - A held card is where the hand is, whatever the page does under it.
+//   - What opens is one movement on one spring, and its last frame is the picture that was there before it.
+//   - Nothing runs while nothing happens: the drift and the leaving are the browser's own (CSS), the springs stop when still.
 (() => {
   const $ = (s, e = document) => e.querySelector(s), $$ = (s, e = document) => [...e.querySelectorAll(s)];
   const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v)), lerp = (a, b, t) => a + (b - a) * t, ease = t => t * t * (3 - 2 * t), DEG = Math.PI / 180;
   const still = matchMedia('(prefers-reduced-motion: reduce)'), TALL = matchMedia('(max-width:860px) and (orientation:portrait)');
   const root = document.documentElement, D = JSON.parse($('#data').textContent), {Spring} = Card, kind = root.dataset.kind;
   const hero = $('.hero'), stage = $('.stage'), mid = $('.mid'), keep = $('.keep');
+  const buzz = ms => { try { if (navigator.vibrate) navigator.vibrate(ms); } catch (e) {} };
 
   // ── the sky: one shape and one pace for the whole page, and a day of colours ──
   const DAY = Sky.LOOKS.profile, look = (main, low, mid, high, glow) => ({...DAY, main: Sky.hex(main), low: Sky.hex(low), mid: Sky.hex(mid), high: Sky.hex(high), glow: Sky.hex(glow)});
-  const TONES = [DAY, look(0x5F8CD8, 0x08256F, 0x2B66D2, 0x638CD6, 0x103C9F), look(0x4D70C4, 0x0A1A5E, 0x2850BE, 0x5C79C8, 0x142F8E), look(0x8B74C9, 0x1A1052, 0x5742B4, 0xE59AA0, 0x3A2388), look(0x3F4490, 0x0B0C30, 0x2C2F86, 0x7F7CC4, 0x1A1C5E), look(0x2C3A72, 0x070A20, 0x1D3576, 0x7E93C6, 0x10204E)];
-  const parts = ['.hero', '.day', '.marks', '.own', '.more', '.end'].map(s => $(s)); let tone = DAY, hour = null, toned = -1;
-  const sky = Sky.live($('.sky'), {shape: {...DAY, turn: 180, band: 1.05, depth: 1.66, relief: .6, front: 1.4}, tone: () => tone});
+  const TONES = {
+    hero: DAY, news: look(0x5C88D6, 0x08256F, 0x2862CE, 0x5F88D2, 0x103C9F), marks: look(0x4A6CC0, 0x0A1A5E, 0x264DB8, 0x5876C4, 0x142F8E), day: look(0x8B74C9, 0x1A1052, 0x5742B4, 0xE59AA0, 0x3A2388),
+    rest: look(0x3F4490, 0x0B0C30, 0x2C2F86, 0x7F7CC4, 0x1A1C5E), story: look(0x6A6E78, 0x0A0A0E, 0xB4121F, 0xA9A3A8, 0x1C1D24), end: DAY,
+  };
+  const parts = Object.keys(TONES).map(k => $('.' + k)), tones = Object.values(TONES); let tone = DAY, hour = null, toned = -1;
+  const sky = Sky.live($('.sky'), {shape: {...DAY, turn: 180, band: 1.05, depth: 1.66, relief: .6, front: 1.4}, tone: () => tone, changed: () => Land.lite()});
   const clockOf = () => { let h = 0; for (let i = 1; i < parts.length; i++) h += ease(clamp((innerHeight * .95 - parts[i].getBoundingClientRect().top) / innerHeight)); return h; };
-  const light = v => { v = Math.round(v * 60) / 60; if (v === toned) return; toned = v; const i = Math.min(TONES.length - 2, Math.floor(v)); tone = Sky.mix(TONES[i], TONES[i + 1], v - i); if (sky) sky.again(); };
+  const light = v => { v = Math.round(v * 60) / 60; if (v === toned) return; toned = v; const i = Math.min(tones.length - 2, Math.floor(v)); tone = Sky.mix(tones[i], tones[i + 1], v - i); if (sky) sky.again(); };
 
   // ── the cards ──
-  const ORDER = [0, 1, 5, 2, 3, 4, 6, 7];                    // who leaves the pack first
+  const ORDER = [0, 1, 5, 2, 3, 4, 6, 7], HOVER = 1.045;     // who leaves the pack first; how much larger a card is when it faces you (its picture is drawn at that size)
   const T = $$('.thing').map((el, i) => {
-    const d = D.things[i], S = (pace, give) => new Spring(pace, give);
-    return {el, i, h: d.h, top: d.y, at: d.at, phone: d.phone, x: S(9, .8), y: S(9, .8), roll: S(9, .7), face: S(12, .9), lean: [S(12, 1), S(12, 1)], press: S(26, 1), go: S(7.6, .74), wait: .34 + ORDER.indexOf(i) * .04, phase: i * 1.7, over: null, hand: null, now: null, ate: false};
+    const S = (pace, give) => new Spring(pace, give), d = D.things[i];
+    return {el, i, h: d.h, top: d.y, at: d.at, col: d.col, slot: el.closest('.slot'), bob: el.parentElement, x: S(9, .8), y: S(9, .8), roll: S(9, .7), face: S(12, .9), lean: [S(12, 1), S(12, 1)], press: S(26, 1), over: null, hand: null, ate: false, on: false, w: 0, H: 0, home: [0, 0], turn: [0, 0]};
   });
+  const springs = t => [t.x, t.y, t.roll, t.face, t.lean[0], t.lean[1], t.press];
+
+  // where each hangs. On a computer round the word, all smaller until none touches another or the words; on a phone in two loose columns
+  function layout() {
+    const W = stage.clientWidth, H = stage.clientHeight, box = stage.getBoundingClientRect(); for (const t of T) t.on = false;
+    if (TALL.matches) {
+      const under = mid.offsetTop + mid.offsetHeight + 24, room = H - under - 18, inner = W - 34 - 12, wide = [inner * .53, inner * .47], tall = (t, k = 1) => wide[t.col[0]] * t.h / 372 * k;
+      const cols = [0, 1].map(c => T.filter(t => t.col && t.col[0] === c).sort((a, b) => a.col[1] - b.col[1])), sum = (c, k = 1) => c.reduce((s, t) => s + tall(t, k), 0) + (c.length - 1) * 12;
+      for (const c of cols) while (c.length > 1 && sum(c) > room) c.pop();
+      const k = Math.min(1, ...cols.map(c => room / sum(c)));
+      cols.forEach((c, n) => {
+        const spare = room - sum(c, k), gap = 12 + Math.min(26, spare / (c.length + 1)); let y = under + Math.max(0, (room - sum(c, k) - (gap - 12) * (c.length - 1)) * (n ? .62 : .3));
+        c.forEach((t, m) => { const w = wide[n] * k, h = tall(t, k), x = n ? W - 17 - wide[1] / 2 + (m % 2 ? -4 : 0) : 17 + wide[0] / 2 + (m % 2 ? 4 : 0); put(t, x, y + h / 2, w); y += h + gap; });
+      });
+    } else {
+      const words = [...mid.children].map(e => { const r = e.getBoundingClientRect(); return [r.left - box.left, r.top - box.top, r.right - box.left, r.bottom - box.top]; }), hit = (a, b, m) => a[0] < b[2] + m && a[2] > b[0] - m && a[1] < b[3] + m && a[3] > b[1] - m;
+      for (let k = clamp(Math.min(W / 1920, H / 945), .4, 1.6); ; k *= .97) {
+        const set = T.map(t => { const w = 372 * t.at[2] * k, h = w * t.h / 372, x = clamp(W * (.5 + t.at[0] / 100), w / 2 + 18, W - w / 2 - 18), y = clamp(H * (.5 + t.at[1] / 100), h / 2 + 62, H - h / 2 - 20); return {t, x, y, w, r: [x - w / 2, y - h / 2, x + w / 2, y + h / 2]}; });
+        const bad = set.filter((a, i) => words.some(b => hit(a.r, b, 12)) || set.some((b, j) => j < i && hit(a.r, b.r, 14)));
+        if (bad.length && k > .36) continue; for (const s of set) if (!bad.includes(s)) put(s.t, s.x, s.y, s.w); break;
+      }
+    }
+    for (const t of T) { t.slot.style.display = t.on ? '' : 'none'; if (t.on) pose(t); } wake();
+    function put(t, x, y, w) {
+      t.on = true; t.w = w * HOVER; t.H = t.w * t.h / 372; t.home = [Math.round(x), Math.round(y)]; t.slot.style.left = t.home[0] + 'px'; t.slot.style.top = t.home[1] + 'px'; t.el.style.width = t.w.toFixed(2) + 'px';
+      const px = (x / W - .5) * 2, py = (y / H - .5) * 2; t.turn = TALL.matches ? [px * 13 * DEG, -(py - .4) * 9 * DEG] : [px * 20 * DEG, -py * 15 * DEG];
+    }
+  }
+  const css = (t, x, y, rx, ry, rz, s) => `translate3d(${(x - t.w / 2).toFixed(2)}px,${(y - t.H / 2).toFixed(2)}px,0) perspective(1100px) rotateZ(${rz.toFixed(5)}rad) rotateX(${rx.toFixed(5)}rad) rotateY(${ry.toFixed(5)}rad) scale(${s.toFixed(5)})`;
+  // how it stands this moment, about the middle of its slot
+  function stand(t) { const f = clamp(t.face.at); return {x: t.x.at, y: t.y.at, rx: t.turn[1] * (1 - f) - t.lean[1].at * 5 * DEG * f, ry: -t.turn[0] * (1 - f) + t.lean[0].at * 5 * DEG * f, rz: t.roll.at, s: lerp(1 / HOVER, 1, f) * (1 - t.press.at * .025)}; }
+  function pose(t) { const p = stand(t); t.el.style.transform = css(t, p.x, p.y, p.rx, p.ry, p.rz, p.s); if (cur === null || cur.t !== t) t.el.style.visibility = 'visible'; }
+
+  // the opening: the cards come up as a pack and are dealt out. It is worked out once and handed to the browser, so nothing the
+  // page is busy with can make it stumble
+  let dealing = [];
+  function open() {
+    if (!root.classList.contains('opening')) return; const W = stage.clientWidth, H = stage.clientHeight, tall = TALL.matches, under = tall ? mid.offsetTop + mid.offsetHeight : 0, cx = W / 2, cy = tall ? under + (H - under) * .5 : H * .56;
+    const pack = new Spring(9.5, .8), go = T.map(() => new Spring(7.6, .74)), frames = T.map(() => []), at = []; pack.to = 1; let ms = 0;
+    for (; ms < 2600; ms += 1000 / 60) {
+      T.forEach((t, n) => {
+        const slot = ORDER.indexOf(t.i) - 3.5, u = go[n].at, [hx, hy] = t.home, py = lerp(H * 1.4, cy, pack.at), bow = Math.sin(Math.PI * clamp(u)) * Math.min(60, W * .05) * (t.i % 2 ? 1 : -1), len = Math.hypot(hx - cx, hy - py) || 1;
+        const x = lerp(cx + slot * 8, hx, u) - (hy - py) / len * bow, y = lerp(py - slot * 5, hy, u) + (hx - cx) / len * bow, s = lerp((tall ? 180 : 250) / t.w, 1 / HOVER, u);
+        frames[n].push({transform: css(t, x - hx, y - hy, t.turn[1] * u, -t.turn[0] * u, slot * -4.5 * DEG * (1 - u), s)});
+      });
+      at.push(ms); pack.step(1 / 60); T.forEach((t, n) => { if (ms / 1000 > .3 + ORDER.indexOf(t.i) * .04) go[n].to = 1; go[n].step(1 / 60); });
+      if (go.every(g => g.to && g.still(.002))) break;
+    }
+    dealing = T.filter(t => t.on).map(t => { const a = t.el.animate(frames[t.i].filter((_, k) => k % 2 === 0).concat({transform: css(t, 0, 0, t.turn[1], -t.turn[0], 0, 1 / HOVER)}), {duration: ms, fill: 'backwards'}); t.el.style.pointerEvents = 'none'; a.onfinish = a.oncancel = () => { t.el.style.pointerEvents = ''; }; return a; });
+    Promise.all(dealing.map(a => a.finished)).catch(() => {}).then(() => { dealing = []; root.classList.remove('opening'); });
+  }
+  const dealt = () => { dealing.forEach(a => a.finish()); root.classList.remove('opening'); };
+
+  // the hand
   for (const t of T) {
     const el = t.el, spot = e => { const r = el.getBoundingClientRect(); return [clamp((e.clientX - r.left) / r.width * 2 - 1, -1, 1), clamp((e.clientY - r.top) / r.height * 2 - 1, -1, 1)]; };
+    const lift = () => {                                   // it leaves the page: from here on it is held by the point it was taken by
+      const n = t.hand; if (!n || n.up || n.gone) return; n.up = true; clearTimeout(n.timer); const o = t.bob.getBoundingClientRect(); n.off = [o.left + t.x.at - n.at[0], o.top + t.y.at - n.at[1]];
+      el.classList.add('held'); t.slot.style.zIndex = 9; hero.style.zIndex = 20; t.press.to = 0; try { el.setPointerCapture(n.id); } catch (er) {} if (n.touch) buzz(9); wake();
+    };
     el.addEventListener('dragstart', e => e.preventDefault()); el.addEventListener('contextmenu', e => { if (t.hand && t.hand.touch) e.preventDefault(); });
-    el.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse') t.over = spot(e); }); el.addEventListener('pointerleave', () => { t.over = null; });
-    el.addEventListener('focus', () => { if (el.matches(':focus-visible')) t.over = [0, 0]; }); el.addEventListener('blur', () => { t.over = null; });
-    el.addEventListener('pointerdown', e => { if (e.button) return; t.ate = false; warm(t.i); t.hand = {id: e.pointerId, touch: e.pointerType === 'touch', x: e.clientX, y: e.clientY, from: [t.x.at, t.y.at], grip: spot(e), d: [0, 0], last: [0, 0], v: [0, 0], moved: false, trail: [[e.timeStamp, e.clientX, e.clientY]]}; t.press.to = 1; });
+    el.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse') { t.over = spot(e); wake(); } }); el.addEventListener('pointerleave', () => { if (!t.hand) { t.over = null; wake(); } });
+    el.addEventListener('focus', () => { if (el.matches(':focus-visible')) { t.over = [0, 0]; wake(); } }); el.addEventListener('blur', () => { t.over = null; wake(); });
+    el.addEventListener('pointerdown', e => {
+      if (e.button || t.hand) return; t.ate = false; warm(t.i); const touch = e.pointerType === 'touch', at = [e.clientX, e.clientY];
+      t.hand = {id: e.pointerId, touch, at, start: at, grip: spot(e), v: [0, 0], last: at, up: false, trail: [[e.timeStamp, ...at]], timer: touch ? setTimeout(lift, 230) : 0}; t.press.to = 1; wake();
+    });
+    // a finger that rests on a card a moment has picked it up, and may then go any way; one that moves up or down at once scrolls the page
+    el.addEventListener('touchmove', e => { if (t.hand && t.hand.up && e.cancelable) e.preventDefault(); }, {passive: false});
     el.addEventListener('pointermove', e => {
-      const n = t.hand; if (e.pointerType === 'mouse' && !n) t.over = spot(e); if (!n || e.pointerId !== n.id) return;
-      n.d = [e.clientX - n.x, e.clientY - n.y]; n.trail.push([e.timeStamp, e.clientX, e.clientY]); while (n.trail.length > 2 && e.timeStamp - n.trail[0][0] > 90) n.trail.shift();
-      if (!n.moved && Math.hypot(...n.d) > 7) { n.moved = true; el.classList.add('held'); try { el.setPointerCapture(n.id); } catch (er) {} }
+      const n = t.hand; if (!n) { if (e.pointerType === 'mouse') { t.over = spot(e); wake(); } return; } if (e.pointerId !== n.id) return;
+      n.at = [e.clientX, e.clientY]; n.trail.push([e.timeStamp, ...n.at]); while (n.trail.length > 2 && e.timeStamp - n.trail[0][0] > 90) n.trail.shift();
+      if (n.up || n.gone) return; const dx = Math.abs(n.at[0] - n.start[0]), dy = Math.abs(n.at[1] - n.start[1]); if (Math.hypot(dx, dy) <= 7) return;
+      if (n.touch && dy > dx * .8) { n.gone = true; clearTimeout(n.timer); t.press.to = 0; wake(); } else lift();         // a swipe up or down is the page's
     });
     const up = (e, lost) => {
-      const n = t.hand; if (!n || e.pointerId !== n.id) return; t.hand = null; el.classList.remove('held'); t.press.to = t.x.to = t.y.to = t.roll.to = 0; t.ate = n.moved;
-      if (n.moved && !lost) { const a = n.trail[0], dt = Math.max(8, e.timeStamp - a[0]) / 1000; t.x.speed = clamp((e.clientX - a[1]) / dt, -1800, 1800); t.y.speed = clamp((e.clientY - a[2]) / dt, -1800, 1800); }
+      const n = t.hand; if (!n || e.pointerId !== n.id) return; clearTimeout(n.timer); t.hand = null; el.classList.remove('held'); t.press.to = t.x.to = t.y.to = t.roll.to = 0; t.ate = n.up || n.gone; if (n.touch) t.over = null;
+      if (n.up && !lost) { const a = n.trail[0], dt = Math.max(16, e.timeStamp - a[0]) / 1000; t.x.speed = clamp((n.at[0] - a[1]) / dt, -1800, 1800); t.y.speed = clamp((n.at[1] - a[2]) / dt, -1800, 1800); } wake();
     };
     el.addEventListener('pointerup', e => up(e)); el.addEventListener('pointercancel', e => up(e, true));
-    el.addEventListener('click', e => { if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); if (t.ate) { t.ate = false; return; } openSheet(t.i); });
+    el.addEventListener('click', e => { if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); if (t.ate) { t.ate = false; return; } openSheet(t.i, t); });
   }
-  // the opening: the cards come up as a pack behind the word, and are dealt out. Whoever scrolls, presses or types has them at once
-  const pack = new Spring(9.5, .8); let begun = 0, dealt = !root.classList.contains('opening'); pack.to = 1;
-  const deal = () => { if (dealt) return; dealt = true; pack.rest(1); for (const t of T) t.go.rest(1); root.classList.remove('opening'); go(); };
-  if (dealt) { pack.rest(1); for (const t of T) t.go.rest(1); } else for (const k of ['wheel', 'touchmove', 'keydown', 'pointerdown']) addEventListener(k, deal, {passive: true, once: true});
-
-  function cards(dt, W, H) {
-    const tall = TALL.matches, box = stage.getBoundingClientRect(), under = tall ? mid.offsetTop + mid.offsetHeight : 0, free = H - under, k = tall ? Math.min(W / 412, free / 366) : clamp(Math.min(W / 1920, H / 945), .4, 1.3), gone = still.matches ? 0 : clamp(-box.top / H); pack.step(dt);
+  let loose = false;                                       // one is held, or on its way home
+  function cards(dt) {
+    let busy = false, any = false;
     for (const t of T) {
-      const P = tall ? t.phone && [t.phone[0], t.phone[1] * 100, t.phone[2], .7] : t.at; if (!P) { t.now = null; t.el.style.visibility = 'hidden'; t.el.style.display = 'none'; continue; } t.el.style.display = '';
-      const n = t.hand, near = P[3]; if (!dealt && begun > t.wait) t.go.to = 1;
-      if (n && n.moved) { if (dt > 0) { const g = 1 - Math.exp(-dt * 12); for (const i of [0, 1]) { n.v[i] += ((n.d[i] - n.last[i]) / dt - n.v[i]) * g; n.last[i] = n.d[i]; } } t.roll.to = clamp((n.grip[0] * n.v[1] - n.grip[1] * n.v[0]) / 4200, -.16, .16) + clamp(n.v[0] / 12000, -.06, .06); t.x.rest(n.from[0] + n.d[0]); t.y.rest(n.from[1] + n.d[1]); }
-      const over = !!(t.over || n) && cur === null; t.face.to = over ? 1 : 0; t.lean[0].to = over && t.over && !still.matches ? t.over[0] : 0; t.lean[1].to = over && t.over && !still.matches ? t.over[1] : 0;
-      for (const s of [t.x, t.y, t.roll, t.face, t.lean[0], t.lean[1], t.press, t.go]) s.step(dt);
-      // where it hangs; scrolled away, those nearer fly out past you sooner
-      const u = t.go.at, f = clamp(t.face.at), px = tall ? P[0] / 50 : P[0] / 50, py = tall ? (P[1] - 50) / 90 : P[1] / 50, out = gone * near, hx = W / 2 + P[0] / 100 * W * (1 + out * .85), hy = (tall ? under + free * P[1] / 100 : Math.max(58 + t.h * P[2] * k / 2, H * (.5 + P[1] / 100))) - Math.max(0, -py) * H * out * .4 + (still.matches ? 0 : Math.sin(clock * .5 + t.phase) * 3 * near * (1 - f));
-      const cx = W / 2, cy = lerp(H * 1.35, tall ? under + free * .42 : H * .56, pack.at), bow = Math.sin(Math.PI * clamp(u)) * 60 * k * (t.i % 2 ? 1 : -1), len = Math.hypot(hx - cx, hy - cy) || 1, slot = ORDER.indexOf(t.i) - 3.5;
-      const x = lerp(cx + slot * 9 * k, hx, u) - (hy - cy) / len * bow + t.x.at, y = lerp(cy - slot * 5 * k, hy, u) + (hx - cx) / len * bow + t.y.at, s = lerp(tall ? .5 : .7, P[2], u) * k * (1 + out * .3) * (1 + f * .045) * (1 - t.press.at * .03);
-      const ry = -px * 21 * DEG * u * (1 - f) + t.lean[0].at * 5 * DEG * f, rx = py * 15 * DEG * u * (1 - f) - t.lean[1].at * 5 * DEG * f, rz = slot * -4.5 * DEG * (1 - u) + t.roll.at;
-      t.now = {x: x + box.left, y: y + box.top, w: 372 * s, rx, ry, rz};
-      t.el.style.transform = `translate3d(${(x - 186).toFixed(2)}px,${(y - t.h / 2).toFixed(2)}px,0) perspective(1100px) rotateZ(${rz.toFixed(5)}rad) rotateX(${rx.toFixed(5)}rad) rotateY(${ry.toFixed(5)}rad) scale(${s.toFixed(5)})`;
-      t.el.style.visibility = cur === t.i ? 'hidden' : 'visible'; t.el.style.pointerEvents = u > .8 ? '' : 'none'; t.el.style.zIndex = n || f > .3 ? 9 : u < .5 ? 8 - ORDER.indexOf(t.i) : Math.round(near * 5);
+      if (!t.on) continue; const n = t.hand, face = !!(t.over || n) && cur === null; t.face.to = face ? 1 : 0; t.lean[0].to = face && t.over && !still.matches ? t.over[0] : 0; t.lean[1].to = face && t.over && !still.matches ? t.over[1] : 0;
+      if (n && n.up) {
+        const o = t.bob.getBoundingClientRect(), g = 1 - Math.exp(-dt * 12); t.x.rest(n.at[0] + n.off[0] - o.left); t.y.rest(n.at[1] + n.off[1] - o.top);
+        if (dt > 0) for (const i of [0, 1]) { n.v[i] += ((n.at[i] - n.last[i]) / dt - n.v[i]) * g; n.last[i] = n.at[i]; }
+        t.roll.to = still.matches ? 0 : clamp((n.grip[0] * n.v[1] - n.grip[1] * n.v[0]) / 4200, -.16, .16) + clamp(n.v[0] / 12000, -.06, .06); busy = any = true;
+      }
+      const S = springs(t); if (!n && S.every((s, i) => s.still(i < 2 ? .06 : .0006))) { S.forEach(s => s.rest(s.to)); if (t.slot.style.zIndex) t.slot.style.zIndex = ''; } else { S.forEach(s => s.step(dt)); busy = true; if (t.slot.style.zIndex) any = true; }
+      pose(t);
     }
-    if (!dealt && T.every(t => !t.now || (t.go.to && t.go.still(.012)))) { dealt = true; root.classList.remove('opening'); }
+    if (any !== loose) { loose = any; hero.style.zIndex = any ? 20 : ''; if (sky) sky.hold(any); } return busy;
   }
 
   // ── a card opened in place ──
-  // One spring, M. At 0 the panel is the card; at 1 it is the whole box, and the card lies exactly where it lives on the app's
-  // screen, which then takes its place. Both ends are read afresh every frame, so it can turn back at any moment.
-  const sheet = $('.sheet'), box = $('.box'), win = $('.win'), inside = $('.box .body'), fly = $('.fly'), dim = $('.sheet > .dim'), rest = [$('main'), $('.top'), keep], M = new Spring(19, .96); let cur = null, B = null, home = null, busy = false;
-  const quiet = on => rest.forEach(e => { e.inert = on; }), warmed = new Set();
-  function warm(i) { if (warmed.has(i)) return; warmed.add(i); const m = new Image(); m.src = $('img', $('#s' + i).content).getAttribute('src'); if (m.decode) m.decode().catch(() => {}); }
+  // One spring, M. At 0 the panel is what was pressed; at 1 it is the whole box, and a card from the landing lies exactly where
+  // it lives on the app's screen, which then takes its place. Both ends are read afresh every frame, so it can turn back at any
+  // moment. It is one full layer with one clip: no box changes its size while it grows.
+  const sheet = $('.sheet'), box = $('.box'), win = $('.win'), inside = $('.box .body'), fly = $('.fly'), dim = $('.sheet > .dim'), M = new Spring(19, .96), warmed = new Set(); let cur = null, B = null, home = null, busy = false;
+  const quiet = on => [$('main'), $('.top'), keep].forEach(e => { e.inert = on; });
+  function warm(i) { if (warmed.has(i)) return; warmed.add(i); const m = new Image(), s = $('img', $('#s' + i).content); m.sizes = s.getAttribute('sizes'); m.srcset = s.getAttribute('srcset'); m.src = s.getAttribute('src'); if (m.decode) m.decode().catch(() => {}); }
   function fill(i) {
     inside.replaceChildren($('#s' + i).content.cloneNode(true)); box.setAttribute('aria-label', $('h2', inside).textContent); const ph = $('.ph', inside), t = T[i]; B = box.getBoundingClientRect(); ph.style.removeProperty('--w');
     if (TALL.matches) { const top = ph.getBoundingClientRect().top - B.top, w = (B.height - top - 22) / ((t.top + t.h) * .934 / 412 + .033); ph.style.setProperty('--w', clamp(w, 170, Math.min(innerWidth * .74, 330)) + 'px'); }
     const r = $('.sc', inside).getBoundingClientRect(), k = r.width / 412; ph.style.transformOrigin = `${r.left + 206 * k - ph.getBoundingClientRect().left}px ${r.top + (t.top + t.h / 2) * k - ph.getBoundingClientRect().top}px`; home = {x: r.left + 206 * k, y: r.top + (t.top + t.h / 2) * k, w: 372 * k};
   }
-  function openSheet(i) {
-    deal(); warm(i); cur = i; sheet.hidden = false; fill(i); fly.replaceChildren($('img', T[i].el).cloneNode()); fly.style.setProperty('--ry', (7.2 * 372 / T[i].h).toFixed(2) + '%'); fly.style.visibility = 'visible'; quiet(true); $('h2', inside).focus({preventScroll: true}); T[i].over = null; T[i].hand = null; M.to = 1; if (still.matches) M.rest(1); drawSheet(); go();
+  // the card that flies is a copy of the one that was pressed, its shadow on a layer of its own
+  function copy(t) { fly.style.visibility = t ? 'visible' : 'hidden'; if (!t) return; const i = document.createElement('i'); fly.replaceChildren(i, $('img', t.el).cloneNode()); fly.style.setProperty('--ry', (7.2 * 372 / t.h).toFixed(2) + '%'); fly.style.width = t.w + 'px'; }
+  function openSheet(i, from) {
+    dealt(); warm(i); cur = {i, t: from.el ? from : null, el: from.el || from}; sheet.hidden = false; fill(i); copy(cur.t); quiet(true); $('h2', inside).focus({preventScroll: true}); T.forEach(t => { t.over = null; }); if (sky) sky.hold(true);
+    M.to = 1; if (still.matches) M.rest(1); drawSheet(); cur.el.style.visibility = 'hidden'; wake();
   }
-  function closeSheet() { if (cur === null || !M.to) return; if (!T[cur].now) { M.rest(0); } fly.replaceChildren($('img', T[cur].el).cloneNode()); fly.style.setProperty('--ry', (7.2 * 372 / T[cur].h).toFixed(2) + '%'); fly.style.visibility = 'visible'; M.to = 0; if (still.matches) M.rest(0); quiet(false); go(); }
+  function closeSheet() { if (!cur || !M.to) return; if (cur.t && !cur.t.on) { cur.t = null; } copy(cur.t); M.to = 0; if (still.matches) M.rest(0); quiet(false); if (sky) sky.hold(true); wake(); }
+  function source() {                                      // where what was pressed is now, wherever the page has gone
+    const t = cur.t; if (!t) { const r = cur.el.getBoundingClientRect(); return {x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, h: r.height, rx: 0, ry: 0, rz: 0, rad: Math.min(32, r.height / 2)}; }
+    const o = t.bob.getBoundingClientRect(), p = stand(t); return {...p, x: o.left + p.x, y: o.top + p.y, w: t.w * p.s, h: t.H * p.s, rad: t.w * p.s * .07};
+  }
   function drawSheet() {
-    const t = T[cur], u = M.at, c = clamp(u), f = t.now || {...home, rx: 0, ry: 0, rz: 0}, fw = f.w * .96, fh = f.w * t.h / 372 * .94, L = lerp(f.x - fw / 2, B.left, u), R = lerp(f.x + fw / 2, B.right, u), Y = lerp(f.y - fh / 2, B.top, u), Z = lerp(f.y + fh / 2, B.bottom, u), rad = lerp(f.w * .07, TALL.matches ? 32 : 40, c), flat = TALL.matches ? rad * (1 - c) : rad;
-    win.style.cssText = `left:${L}px;top:${Y}px;width:${R - L}px;height:${Z - Y}px;border-radius:${rad}px ${rad}px ${flat}px ${flat}px`; box.style.clipPath = u === 1 ? '' : `inset(${Math.max(0, Y - B.top)}px ${Math.max(0, B.right - R)}px ${Math.max(0, B.bottom - Z)}px ${Math.max(0, L - B.left)}px round ${rad}px)`; dim.style.opacity = c;
-    const w = lerp(f.w, home.w, u), v = clamp((u - .45) / .45), words = $('.tx', inside), ph = $('.ph', inside); words.style.opacity = v; words.style.transform = v < 1 ? `translateY(${(1 - v) * 22}px)` : ''; 
-    fly.style.transform = `translate3d(${lerp(f.x, home.x, u) - 186}px,${lerp(f.y, home.y, u) - t.h / 2}px,0) perspective(1100px) rotateZ(${f.rz * (1 - u)}rad) rotateX(${f.rx * (1 - u)}rad) rotateY(${f.ry * (1 - u)}rad) scale(${w / 372})`;
-    // the phone is fast to the card in it: it grows round the card, wherever that is, and the two are never seen apart
-    ph.style.opacity = clamp((u - .12) / .5); ph.style.transform = u === 1 ? '' : `translate3d(${lerp(f.x, home.x, u) - home.x}px,${lerp(f.y, home.y, u) - home.y}px,0) perspective(1100px) rotateZ(${f.rz * (1 - u)}rad) rotateX(${f.rx * (1 - u)}rad) rotateY(${f.ry * (1 - u)}rad) scale(${w / home.w})`;
-    $('img', fly).style.boxShadow = u > .7 ? `0 34px 70px rgba(2,10,50,${.42 * (1 - (c - .7) / .3)})` : '';
-    if (M.to === 1 && u === 1) { const m = $('.sc img', inside); if (m.complete && m.naturalWidth) fly.style.visibility = 'hidden'; }
-    if (M.to === 0 && u === 0) { const el = t.el; cur = null; sheet.hidden = true; inside.replaceChildren(); el.style.visibility = 'visible'; if (document.activeElement === document.body && t.now) { el.focus({preventScroll: true}); if (!el.matches(':focus-visible')) t.over = null; } }
+    const u = M.at, c = clamp(u), f = source(), t = cur.t, tall = TALL.matches, fw = f.w * (t ? .95 : 1), fh = f.h * (t ? .93 : 1), L = lerp(f.x - fw / 2, B.left, u), R = lerp(f.x + fw / 2, B.right, u), Y = lerp(f.y - fh / 2, B.top, u), Z = lerp(f.y + fh / 2, B.bottom, u), rad = lerp(f.rad, tall ? 32 : 40, c), flat = tall ? rad * (1 - c) : rad;
+    win.style.clipPath = `inset(${Y.toFixed(2)}px ${(innerWidth - R).toFixed(2)}px ${(sheet.clientHeight - Z).toFixed(2)}px ${L.toFixed(2)}px round ${rad.toFixed(1)}px ${rad.toFixed(1)}px ${flat.toFixed(1)}px ${flat.toFixed(1)}px)`;
+    win.style.opacity = clamp(u / .16); dim.style.opacity = c;
+    const v = clamp((u - .45) / .45), words = $('.tx', inside), ph = $('.ph', inside); words.style.opacity = v; words.style.transform = v < 1 ? `translateY(${(1 - v) * 22}px)` : ''; ph.style.opacity = clamp((u - .12) / .5);
+    if (t) {                                               // the phone is fast to the card in it: it grows round the card, wherever that is, and the two are never seen apart
+      const x = lerp(f.x, home.x, u), y = lerp(f.y, home.y, u), w = lerp(f.w, home.w, u), turn = `perspective(1100px) rotateZ(${f.rz * (1 - u)}rad) rotateX(${f.rx * (1 - u)}rad) rotateY(${f.ry * (1 - u)}rad)`;
+      fly.style.transform = `translate3d(${x - t.w / 2}px,${y - t.H / 2}px,0) ${turn} scale(${w / t.w})`; fly.firstChild.style.opacity = 1 - c; ph.style.transform = u === 1 ? '' : `translate3d(${x - home.x}px,${y - home.y}px,0) ${turn} scale(${w / home.w})`;
+    } else ph.style.transform = u === 1 ? '' : `translateY(${(1 - u) * 60}px)`;
+    if (M.to === 1 && u === 1) { const m = $('.sc img', inside); if (m.complete && m.naturalWidth) fly.style.visibility = 'hidden'; if (sky) sky.hold(false); }
+    if (M.to === 0 && u === 0) { const {el} = cur; cur = null; el.style.visibility = ''; if (t) pose(t); sheet.hidden = true; inside.replaceChildren(); if (sky) sky.hold(false); if (document.activeElement === document.body) { el.focus({preventScroll: true}); if (t && !el.matches(':focus-visible')) t.over = null; } }
   }
   function step(by) {
-    if (cur === null || !M.to || busy) return; busy = true; const to = (cur + by + T.length) % T.length; warm(to); M.rest(1); drawSheet(); fly.style.visibility = 'hidden'; const quick = still.matches ? 1 : 130;
-    inside.animate([{transform: 'none', opacity: 1}, {transform: `translateX(${-by * 34}px)`, opacity: 0}], {duration: quick, easing: 'cubic-bezier(.4,0,1,1)', fill: 'forwards'}).finished.then(a => { a.cancel(); if (cur !== null) { cur = to; fill(to); drawSheet(); fly.style.visibility = 'hidden'; inside.animate([{transform: `translateX(${by * 54}px)`, opacity: 0}, {transform: 'none', opacity: 1}], {duration: still.matches ? 1 : 340, easing: 'cubic-bezier(.15,.9,.25,1)'}); $('h2', inside).focus({preventScroll: true}); } busy = false; });
+    if (!cur || !M.to || busy) return; busy = true; const to = (cur.i + by + T.length) % T.length; warm(to); M.rest(1); drawSheet(); fly.style.visibility = 'hidden';
+    inside.animate([{transform: 'none', opacity: 1}, {transform: `translateX(${-by * 34}px)`, opacity: 0}], {duration: still.matches ? 1 : 130, easing: 'cubic-bezier(.4,0,1,1)', fill: 'forwards'}).finished.then(a => {
+      a.cancel(); if (cur) { cur.el.style.visibility = ''; const t = T[to]; if (cur.t) cur.t.el.style.visibility = 'visible'; cur = {i: to, t: t.on ? t : null, el: t.on ? t.el : cur.el}; cur.el.style.visibility = 'hidden'; fill(to); drawSheet(); fly.style.visibility = 'hidden'; inside.animate([{transform: `translateX(${by * 54}px)`, opacity: 0}, {transform: 'none', opacity: 1}], {duration: still.matches ? 1 : 340, easing: 'cubic-bezier(.15,.9,.25,1)'}); $('h2', inside).focus({preventScroll: true}); } busy = false;
+    });
   }
-  $('.x', box).onclick = closeSheet; dim.onclick = win.onclick = closeSheet; box.addEventListener('click', e => { if (e.target === box) closeSheet(); }); $$('[data-step]', box).forEach(b => { b.onclick = () => step(+b.dataset.step); }); win.onclick = null;
+  $('.x', box).onclick = closeSheet; dim.onclick = closeSheet; $$('[data-step]', box).forEach(b => { b.onclick = () => step(+b.dataset.step); });
 
   // ── the way to get it: an Android phone goes to Semwise's own site, where ?get starts the download; anything else is shown a code ──
-  const pass = $('.pass'), card = $('.pass .card'), front = $('.pass .front'), behind = $('.pass .back'), G = new Spring(15, .9); let pressed = null, size = [0, 0];
+  for (const b of $$('.get')) { const play = () => { if (!still.matches) b.classList.add('go'); }; b.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse') play(); }); b.addEventListener('pointerdown', play); b.addEventListener('animationend', e => { if (e.animationName === 'swing') b.classList.remove('go'); }); }
+  const pass = $('.pass'), card = $('.pass .card'), behind = $('.pass .back'), G = new Spring(15, .94); let pressed = null, size = [0, 0];
   const SAY = kind === 'ios' ? ['Semwise is an Android app', 'It doesn’t run on an iPhone. A friend with an Android phone can scan this to get it.'] : ['Scan it with your phone', 'Your camera opens Semwise’s page, and you get it from there. It’s an Android app.'];
   $('h2', pass).textContent = SAY[0]; $('p', pass).textContent = SAY[1];
-  if (kind !== 'android') $$('[data-get]').forEach(b => b.addEventListener('click', e => { if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); pressed = b; pass.hidden = false; size = [behind.offsetWidth, behind.offsetHeight]; void pass.offsetWidth; pass.classList.add('open'); b.style.visibility = 'hidden'; quiet(true); G.to = 1; if (still.matches) G.rest(1); $('h2', pass).focus({preventScroll: true}); go(); }));
-  function closePass() { if (!pressed || !G.to) return; G.to = 0; if (still.matches) G.rest(0); pass.classList.remove('open'); quiet(false); go(); }
+  if (kind !== 'android') $$('[data-get]').forEach(b => b.addEventListener('click', e => { if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); pressed = b; pass.hidden = false; size = [behind.offsetWidth, behind.offsetHeight]; void pass.offsetWidth; pass.classList.add('open'); quiet(true); if (sky) sky.hold(true); G.to = 1; if (still.matches) G.rest(1); drawPass(); $('h2', pass).focus({preventScroll: true}); wake(); }));
+  function closePass() { if (!pressed || !G.to) return; G.to = 0; if (still.matches) G.rest(0); pass.classList.remove('open'); quiet(false); wake(); }
   function drawPass() {
     const g = G.at, r = pressed.getBoundingClientRect(), w = Math.max(40, lerp(r.width, size[0], g)), h = Math.max(40, lerp(r.height, size[1], g)), x = lerp(r.left + r.width / 2, innerWidth / 2, g), y = lerp(r.top + r.height / 2, innerHeight / 2, g);
-    card.style.cssText = `left:${x - w / 2}px;top:${y - h / 2}px;width:${w}px;height:${h}px;border-radius:${lerp(r.height / 2, 36, clamp(g))}px`; front.style.opacity = 1 - clamp(g / .35); behind.style.opacity = clamp((g - .4) / .4); front.style.height = r.height + 'px';
-    if (!G.to && g === 0) { pass.hidden = true; pressed.style.visibility = ''; pressed.focus({preventScroll: true}); pressed = null; }
+    card.style.cssText = `left:${x - w / 2}px;top:${y - h / 2}px;width:${w}px;height:${h}px;border-radius:${lerp(r.height / 2, 36, clamp(g))}px;opacity:${clamp(g / .12)}`; behind.style.opacity = clamp((g - .35) / .45);
+    if (!G.to && g === 0) { pass.hidden = true; if (sky) sky.hold(false); pressed.focus({preventScroll: true}); pressed = null; }
   }
   $('.pass > .dim').onclick = closePass;
-  addEventListener('keydown', e => { if (e.key === 'Escape') { closeSheet(); closePass(); } else if (cur !== null && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) step(e.key === 'ArrowRight' ? 1 : -1); });
+  addEventListener('keydown', e => { if (e.key === 'Escape') { closeSheet(); closePass(); } else if (cur && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) step(e.key === 'ArrowRight' ? 1 : -1); });
   for (const e of [sheet, pass]) for (const k of ['wheel', 'touchmove']) e.addEventListener(k, v => { if (v.cancelable && !v.ctrlKey && !(v.touches && v.touches.length > 1)) v.preventDefault(); }, {passive: false});
 
-  // ── know where to be ──
-  const day = $('.day'), roomEls = $$('.room'), whens = $$('.when > div'); let room = 0;
-  function days() {
-    const r = day.getBoundingClientRect(); if (r.bottom < 0 || r.top > innerHeight) return; const q = clamp(-r.top / Math.max(1, r.height - innerHeight)) * 3, i = Math.min(2, Math.floor(q)); whens.forEach((w, k) => w.style.setProperty('--p', clamp(q - k).toFixed(3)));
-    if (i !== room) { room = i; roomEls.forEach((e, k) => { e.classList.toggle('on', k === i); e.classList.toggle('gone', k < i); }); whens.forEach((w, k) => w.classList.toggle('on', k === i)); }
-  }
-
-  // ── the hundred marks: every answer is the app's own, looked up ──
-  const range = $('#final'), squares = $$('.hundred i'), stops = $$('.stops button'), letterEl = $('#letter'), board = $('.board'); let letter = '', total = 0, counting = 0, sliding = 0;
-  const NEED = Object.fromEntries(stops.map(b => [b.textContent, +b.dataset.to])), a_ = l => (/^[AF]/.test(l) ? 'An ' : 'A ') + l;
-  function grade(instant) {
-    const v = +range.value, i = Math.round(v * 2), l = D.letter[i], to = D.total[i]; range.style.setProperty('--v', v * 2 + '%'); $('#f').textContent = v % 1 ? v.toFixed(1) : v; range.setAttribute('aria-valuetext', `${v} of 50, ${a_(l).toLowerCase().replace(/ .*/, '')} ${l}`);
-    squares.forEach((s, k) => { const n = k + 1; s.className = n <= D.earned ? 'got' : n === to ? 'edge' : n < to ? 'will' : n <= D.highest ? 'can' : ''; });
-    if (l !== letter) { const all = $$('b', letterEl), was = all.pop(), up = to >= total, now = document.createElement('b'); now.textContent = l; if (letter && !instant && !still.matches) { letterEl.append(now); now.animate([{transform: `translateY(${up ? 110 : -110}%)`}, {transform: 'none'}], {duration: 520, easing: 'cubic-bezier(.2,1.25,.35,1)'}); was.animate([{transform: 'none'}, {transform: `translateY(${up ? -110 : 110}%)`}], {duration: 240, easing: 'cubic-bezier(.5,0,.9,.5)', fill: 'forwards'}).finished.then(() => was.remove()); all.forEach(e => e.remove()); } else letterEl.replaceChildren(now); letter = l; stops.forEach(b => b.toggleAttribute('aria-current', b.textContent === l)); stops.forEach(b => b.hasAttribute('aria-current') && b.setAttribute('aria-current', 'true')); }
-    $('#total').textContent = to; total = to; const better = Object.entries(NEED).filter(([, n]) => n > v).sort((p, q) => p[1] - q[1])[0];
-    $('#note').textContent = l === 'F' ? `Theory under 50% fails the course, even with ${to} of 100.` : better ? `${a_(better[0])} takes ${better[1]} of 50.` : `${NEED.A} is enough for an A.`;
-  }
-  range.addEventListener('input', () => { cancelAnimationFrame(sliding); grade(); });
-  stops.forEach(b => { b.onclick = () => { cancelAnimationFrame(sliding); const from = +range.value, to = +b.dataset.to, t0 = performance.now(); const f = ms => { const u = still.matches ? 1 : clamp((ms - t0) / 480), v = lerp(from, to, 1 - Math.pow(1 - u, 3)); range.value = Math.round(v * 2) / 2; grade(); if (u < 1) sliding = requestAnimationFrame(f); }; sliding = requestAnimationFrame(f); }; }); grade(true);
-
-  // ── the CGPA under its clouds ──
-  const cg = $('#cg'), eyeBtn = $('.eye'), cover = $('canvas', cg); let part = 0, goal = 0, eye = [0, 0], parted = -1;
-  Sky.live(cover, {shape: {...DAY, turn: 180, band: .92, depth: 1.2}, tone: () => TONES[3], pace: 1.4, ahead: 9, part: () => part, eye: () => eye, shown: () => part < 1, moved: () => { const m = part !== parted; parted = part; return m; }});
-  const partIt = e => { const r = cg.getBoundingClientRect(), b = e.target.closest('.eye'); eye = e.detail && !b ? [e.clientX - r.left, e.clientY - r.top] : [r.width * .3, r.height * .45]; goal = goal ? 0 : 1; eyeBtn.setAttribute('aria-pressed', String(!!goal)); $('span', eyeBtn).textContent = goal ? 'Bring them back' : 'Part the clouds'; cg.classList.toggle('clear', !!goal); $('.num', cg).setAttribute('aria-hidden', String(!goal)); go(); };
-  $('.num', cg).setAttribute('aria-hidden', 'true'); cg.addEventListener('click', partIt);
-
-  // ── everything else, on one phone ──
-  const more = $('.more'), names = $$('.names li'), about = $$('.about p'), reel = $('.reel'), strip = $('.names'); let which = -1;
-  function rests() {
-    const r = more.getBoundingClientRect(); if (r.bottom < 0 || r.top > innerHeight * 1.2) return; const n = names.length, i = Math.min(n - 1, Math.floor(clamp(-r.top / Math.max(1, r.height - innerHeight)) * n)); if (i === which) return; which = i;
-    names.forEach((e, k) => e.classList.toggle('on', k === i)); about.forEach((e, k) => e.classList.toggle('on', k === i)); reel.style.setProperty('--at', i); strip.style.setProperty('--shift', TALL.matches ? -(names[i].offsetLeft - names[0].offsetLeft) + 'px' : '0');
-  }
-  names.forEach((e, k) => { $('button', e).onclick = () => { const r = more.getBoundingClientRect(); scrollTo({top: scrollY + r.top + (r.height - innerHeight) * (k + .5) / names.length, behavior: still.matches ? 'instant' : 'smooth'}); }; });
-
-  // ── things that happen once, as they come into view ──
-  const enter = new IntersectionObserver(es => { for (const e of es) if (e.isIntersecting) { e.target.classList.add(e.target === board ? 'seen' : 'up'); if (e.target === board) { board.style.setProperty('--wave', '26ms'); setTimeout(() => board.style.setProperty('--wave', '0ms'), 1300); } enter.unobserve(e.target); } }, {threshold: .12}); $$('.kin').forEach(e => enter.observe(e)); enter.observe(board);
-  new IntersectionObserver((es, o) => { if (es[0].isIntersecting) { $$('img', reel).forEach(m => { m.loading = 'eager'; }); o.disconnect(); } }, {rootMargin: '150% 0px'}).observe(more);
-
-  // ── a frame ──
-  let raf = 0, last = 0, clock = 0, seen = true, keepOn = null; const mainGet = $('.get', mid), endGet = $('.end .get');
-  function go() { if (!raf) raf = requestAnimationFrame(frame); }
-  new IntersectionObserver(es => { seen = es[0].isIntersecting; go(); }, {rootMargin: '20%'}).observe(hero); addEventListener('scroll', go, {passive: true}); document.addEventListener('visibilitychange', () => { last = 0; go(); });
-  addEventListener('resize', () => { which = -1; if (cur !== null) fill(cur); go(); });
+  // ── a frame, only while something moves ──
+  let raf = 0, last = 0;
+  function wake() { if (!raf) raf = requestAnimationFrame(frame); }
   function frame(ms) {
-    raf = 0; const dt = Math.min(.25, last ? (ms - last) / 1000 : 0); last = ms; if (!still.matches) clock += dt; begun += dt;
-    const h = clockOf(); hour = hour === null || still.matches ? h : hour + clamp((h - hour) * (1 - Math.exp(-dt * 7)), -dt * 7, dt * 7);     // however the page is flung, the light goes from day to night in no less than a breath
-    if (Math.abs(h - hour) < .004) hour = h; light(hour);
-    if (seen || cur !== null) cards(dt, stage.clientWidth, stage.clientHeight); days(); rests();
-    if (cur !== null) { M.step(dt); if (M.still(.0012)) M.rest(M.to); drawSheet(); } if (pressed) { G.step(dt); if (G.still(.0015)) G.rest(G.to); drawPass(); }
-    if (part !== goal) { part = still.matches ? goal : goal > part ? Math.min(goal, part + dt / 1.05) : Math.max(goal, part - dt / .8); cover.style.visibility = part < 1 ? '' : 'hidden'; }
-    const there = b => { const r = b.getBoundingClientRect(); return r.bottom > 20 && r.top < innerHeight - 10; }, on = !there(mainGet) && !there(endGet) && cur === null; if (on !== keepOn) { keepOn = on; keep.classList.toggle('on', on); }
-    if ((seen && !document.hidden) || hour !== h || cur !== null && (M.at !== M.to || fly.style.visibility !== 'hidden') || (pressed && G.at !== G.to) || part !== goal) go(); else last = 0;
+    raf = 0; const dt = Math.min(.05, last ? (ms - last) / 1000 : 0); last = ms; let more = cards(dt);
+    // however the page is flung, the light goes from day to night in no less than a breath
+    const h = clockOf(); hour = hour === null || still.matches ? h : hour + clamp((h - hour) * (1 - Math.exp(-dt * 7)), -dt * 7, dt * 7); if (Math.abs(h - hour) < .004) hour = h; light(hour); more = more || hour !== h;
+    if (cur) { M.step(dt); if (M.still(.0004)) M.rest(M.to); drawSheet(); more = more || (cur && (M.at !== M.to || (M.to === 1 && fly.style.visibility !== 'hidden'))); }
+    if (pressed) { G.step(dt); if (G.still(.0015)) G.rest(G.to); drawPass(); more = more || (pressed && G.at !== G.to); }
+    if (more && !document.hidden) wake(); else last = 0;
   }
-  go(); addEventListener('load', () => (window.requestIdleCallback || (f => setTimeout(f, 600)))(() => { if (!(navigator.connection && navigator.connection.saveData)) T.forEach(t => t.now && warm(t.i)); }));
-  window.__land = {T, sky, M, get shown() { return cur; }, get open() { return dealt ? 1 : 0; }, get pass() { return G.at; }, get hour() { return hour; }, get part() { return part; }};
+  // the small button stands in for the large one wherever that isn't on screen; it keeps out of the way of his card
+  const near = new Map(), large = [$('.get', mid), $('.end .get'), $('.lies')], seeing = new IntersectionObserver(es => { es.forEach(e => near.set(e.target, e.isIntersecting)); keep.classList.toggle('on', ![...near.values()].some(Boolean)); }, {rootMargin: '-10px 0px'}); large.forEach(b => seeing.observe(b));
+  new IntersectionObserver(es => hero.classList.toggle('away', !es[0].isIntersecting)).observe(hero);
+  addEventListener('scroll', wake, {passive: true}); document.addEventListener('visibilitychange', () => { last = 0; wake(); }); let wide = 0;
+  const again = () => { if (stage.clientWidth !== wide || !TALL.matches) { wide = stage.clientWidth; layout(); } if (cur) { fill(cur.i); drawSheet(); } wake(); };
+  addEventListener('resize', again); TALL.addEventListener('change', () => { wide = 0; again(); }); if (document.fonts) document.fonts.ready.then(() => { wide = 0; again(); });
+
+  document.addEventListener('card:out', () => { if (sky) sky.hold(2); }); document.addEventListener('card:home', () => { if (sky) sky.hold(0); });      // the hand has all of the device
+
+  const Land = window.__land = {T, sky, M, openSheet, still, TALL, clamp, lerp, $, $$, D, wake, lite: () => root.classList.toggle('lite', !!sky && sky.step > 2), at(u) { M.rest(u); if (cur) drawSheet(); }, get shown() { return cur ? cur.i : null; }, get dealing() { return dealing.length > 0; }, get pass() { return G.at; }, get hour() { return hour; }, get beat() { return sky && sky.beat; }};
+  wide = stage.clientWidth; layout(); const pics = T.filter(t => t.on).map(t => { const m = $('img', t.el); return m.decode ? m.decode().catch(() => {}) : 0; });
+  if (root.classList.contains('opening')) { T.forEach(t => { t.el.style.visibility = 'hidden'; }); Promise.race([Promise.all(pics), new Promise(r => setTimeout(r, 450))]).then(() => { T.forEach(t => { if (t.on && !(cur && cur.t === t)) t.el.style.visibility = 'visible'; }); open(); }); }
+  addEventListener('load', () => (window.requestIdleCallback || (f => setTimeout(f, 600)))(() => { if (!Sky.LITTLE && !(navigator.connection && navigator.connection.saveData)) T.forEach(t => t.on && warm(t.i)); }));
 })();

@@ -4,7 +4,8 @@
      Sky.LOOKS             each sky's colours and settings (sky_look.dart)
      Sky.mix(a, b, t)      one look on its way to another
      Sky.painter(canvas)   null without WebGL2, else {draw(look, seconds, w, h, dpr, touch), lost()}; draw says whether
-                           there was anything to draw with yet
+                           there was anything to draw with yet. over: a shader of what lies on the sky (his card). The sky is then drawn aside, and again only
+                           when it has moved on; `over` reads it as u_sheet, and a picture of its own (picture(canvas)) as u_ink
      new Sky.Touch()       the pointer as the sky feels it: step(dt, target or null) */
 (() => {
   const hex = c => [c >> 16 & 255, c >> 8 & 255, c & 255].map(v => v / 255);
@@ -153,9 +154,10 @@ void main() {
   }
   const weights = z => { const at = z % 3, i = Math.floor(at) % 3, f = at - Math.floor(at), t = f * f * (3 - 2 * f) * Math.PI / 2, w = [0, 0, 0]; w[i] = Math.cos(t); w[(i + 1) % 3] = Math.sin(t); return w; };
 
-  function painter(canvas, {fade = 1, page = [0, 0, 0], parts = false} = {}) {        // parts: it can part (draw's last argument), and what is behind it shows
-    const gl = canvas.getContext('webgl2', {antialias: false, alpha: parts, depth: false, powerPreference: 'low-power'}); if (!gl) return null;
-    let P = null, small = null, fbo = null, tw = 0, th = 0;
+  function painter(canvas, {fade = 1, page = [0, 0, 0], parts = false, over = null} = {}) {        // parts: it can part (draw's last argument), and what is behind it shows
+    const gl = canvas.getContext('webgl2', {antialias: false, alpha: parts || !!over, depth: false, powerPreference: 'low-power'}); if (!gl) return null;
+    let P = null, small = null, fbo = null, tw = 0, th = 0, drawing = null;
+    let sheet = null, sheetFbo = null, sheetAt = '';
     // compiled in the background where the browser can: asking how it went any sooner would hold the page up for it
     const later = gl.getExtension('KHR_parallel_shader_compile');
     const program = frag => {
@@ -171,24 +173,31 @@ void main() {
     function build() {
       const {brush, grain} = pictures(); tw = th = 0;
       gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-      P = {clouds: program(CLOUDS), sky: program(SKY), brush: texture(258, 258, brush, gl.LINEAR), grain: texture(256, 256, grain, gl.NEAREST)}; fbo = gl.createFramebuffer();
+      P = {clouds: program(CLOUDS), sky: program(SKY), brush: texture(258, 258, brush, gl.LINEAR), grain: texture(256, 256, grain, gl.NEAREST)}; fbo = gl.createFramebuffer(); sheetAt = ''; if (over) { P.over = program(over); sheet = null; sheetFbo = gl.createFramebuffer(); } if (drawing) show(drawing);
     }
+    function show(c) { drawing = c; if (!P) return; P.ink = P.ink || texture(1, 1, null, gl.LINEAR); gl.bindTexture(gl.TEXTURE_2D, P.ink); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, c); }
     try { build(); } catch (e) { console.warn('sky', e.message); return null; }
     canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); P = null; }); canvas.addEventListener('webglcontextrestored', () => { try { build(); } catch (e) {} });
     return {
-      lost: () => !P,
-      draw(L, clock, w, h, dpr, touch, parting, only) {        // parting: {at: [x, y], by: 0 to 1}; only: the clouds alone, 0 to 1
-        if (!P || w < 1 || h < 1 || !P.clouds.ready() || !P.sky.ready()) return false;
+      lost: () => !P, picture: show,
+      draw(L, clock, w, h, dpr, touch, parting, only, more) {        // parting: {at: [x, y], by: 0 to 1}; only: the clouds alone, 0 to 1
+        if (!P || w < 1 || h < 1 || !P.clouds.ready() || !P.sky.ready() || (over && !P.over.ready())) return false;
+        const D = dpr, side = over ? Math.min(dpr, more.fine || 2) : 0, moved = over && `${clock} ${w} ${h} ${side} ${L.band} ${L.turn}`; if (over && (moved === sheetAt && !(touch && touch.here > .01))) return finish(); if (over) dpr = side;
         const M = map(w, h, L), t = (L.start + clock * L.speed) * .85;
         if (M.W > tw || M.H > th) { tw = Math.max(tw, Math.ceil(M.W / 64) * 64); th = Math.max(th, Math.ceil(M.H / 64) * 64); if (small) gl.deleteTexture(small); small = texture(tw, th, null, gl.LINEAR); gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, small, 0); }
-        gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); gl.viewport(0, 0, M.W, M.H); gl.useProgram(P.clouds.p);
-        P.clouds.set({from: M.bendFrom, across: M.bendAcross, down: M.bendDown, sky: M.m.from, lit: M.l.from, split: M.split, split2: M.split2, time: t, wind: L.swirl / 100 * .36, nscale: M.scale}); gl.drawArrays(gl.TRIANGLES, 0, 3);
-        gl.bindFramebuffer(gl.FRAMEBUFFER, null); const pw = Math.ceil(w * dpr), ph = Math.ceil(h * dpr); gl.viewport(0, canvas.height - ph, pw, ph); gl.useProgram(P.sky.p);
+        const now = [t, w, h, tw, th, L.turn, L.band, L.depth, L.scale, L.swirl, L.distortion].join();      // only its colours changed: the clouds of a moment ago are still right
+        if (now !== P.clouds.was) { P.clouds.was = now; gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); gl.viewport(0, 0, M.W, M.H); gl.useProgram(P.clouds.p);
+        P.clouds.set({from: M.bendFrom, across: M.bendAcross, down: M.bendDown, sky: M.m.from, lit: M.l.from, split: M.split, split2: M.split2, time: t, wind: L.swirl / 100 * .36, nscale: M.scale}); gl.drawArrays(gl.TRIANGLES, 0, 3); }
+        const pw = Math.ceil(w * dpr), ph = Math.ceil(h * dpr); if (over) { if (!sheet || sheet.w !== pw || sheet.h !== ph) { if (sheet) gl.deleteTexture(sheet.t); sheet = {t: texture(pw, ph, null, gl.LINEAR), w: pw, h: ph}; gl.bindFramebuffer(gl.FRAMEBUFFER, sheetFbo); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, sheet.t, 0); } gl.bindFramebuffer(gl.FRAMEBUFFER, sheetFbo); gl.viewport(0, 0, pw, ph); } else { gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, canvas.height - ph, pw, ph); } gl.useProgram(P.sky.p);
         const S = r => [r[0] / tw, r[1] / th, r[2] / tw, r[3] / th];
         P.sky.set({from: M.from, across: M.across, down: M.down, view: [w, h], bendAt: S(M.bendAt), skyAt: S(M.m.at), litAt: S(M.l.at), bendIn: S(M.bendIn), skyIn: S(M.m.within), litIn: S(M.l.within), main: L.main, low: L.low, mid: L.mid, high: L.high, glow: L.glow, page,
-          brushA: weights(t * .3), brushB: weights(t * .4 + 1.5), fade, warp: M.warp, flip: (Math.sin(t) + 1) / 2, film: L.grain / 200, front: L.front, relief: L.relief, pointer: touch ? touch.at : [0, 0], vel: touch ? touch.v : [0, 0], touch: touch ? touch.here : 0, radius: M.radius, dpr, top: canvas.height, eye: parting ? parting.at : [0, 0], part: parting ? parting.by : 0, only: only || 0});
+          brushA: weights(t * .3), brushB: weights(t * .4 + 1.5), fade, warp: M.warp, flip: (Math.sin(t) + 1) / 2, film: L.grain / 200, front: L.front, relief: L.relief, pointer: touch ? touch.at : [0, 0], vel: touch ? touch.v : [0, 0], touch: touch ? touch.here : 0, radius: M.radius, dpr, top: over ? ph : canvas.height, eye: parting ? parting.at : [0, 0], part: parting ? parting.by : 0, only: only || 0});
         [[P.sky.u.u_clouds, small], [P.sky.u.u_brush, P.brush], [P.sky.u.u_grain, P.grain]].forEach(([l, x], i) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, x); gl.uniform1i(l, i); }); gl.activeTexture(gl.TEXTURE0);
-        gl.drawArrays(gl.TRIANGLES, 0, 3); return true;
+        gl.drawArrays(gl.TRIANGLES, 0, 3); if (over) { sheetAt = moved; return finish(); } return true;
+        function finish() {
+          gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, canvas.width, canvas.height); gl.useProgram(P.over.p); P.over.set({...more, view: [w, h], dpr: D, top: canvas.height}); const u = P.over.u;
+          [[u.u_sheet, sheet.t], [u.u_ink, P.ink]].forEach(([l, x], i) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, x || P.grain); gl.uniform1i(l, i); }); gl.activeTexture(gl.TEXTURE0); gl.drawArrays(gl.TRIANGLES, 0, 3); return true;
+        }
       },
     };
   }
@@ -206,33 +215,46 @@ void main() {
   // A sky that lives on the page. Learnt the hard way (26 Dec 2026): two looks may differ in colour only. Their shapes,
   // zooms, turns and speeds were blended once, and the sky raced and swung as the page was scrolled. So here one shape is
   // given for good, one clock runs at one pace whatever the page does, and `tone` alone changes with the scroll.
-  //   live(canvas, {shape, tone: () => look, part: () => 0 to 1, eye: () => [x, y], only, pace, ahead, shown: () => bool})
-  // It is drawn as sharp as the screen (twice at most). Where that is too much for a device it steps down, and back up once
-  // it copes; out of view, or in a hidden tab, it rests. With less movement asked for it stands still.
+  //   live(canvas, {shape, tone: () => look, part: () => 0 to 1, eye: () => [x, y], only, pace, ahead, shown: () => bool, changed: () => {}})
+  // What it costs is measured, not guessed: a frame is late when it takes half as long again as the screen's own beat, and a
+  // third of a second of late frames takes it one step down the ladder. Each step is less of what can't be missed: fewer
+  // pictures a second first (nothing in it moves faster than a few pixels a second), then a softer picture. On the last ones
+  // it stands still while something else moves (`hold`; hold(2) is for any device). Ten good seconds take it one step back up, twice at most, so that it
+  // never see-saws. A phone with little memory starts half way down. Out of view, or in a hidden tab, it rests; with less
+  // movement asked for it stands still.
   const TONES = ['main', 'low', 'mid', 'high', 'glow'];
+  const LADDER = [{q: 1, every: 24}, {q: 1, every: 32}, {q: .8, every: 32}, {q: .66, every: 40, rest: true}, {q: .52, every: 50, rest: true}, {q: .4, every: 66, rest: true}];
+  const LITTLE = /Android|iPhone|iPad/i.test(navigator.userAgent) && (navigator.deviceMemory || 8) <= 4;
   function live(canvas, o) {
     const P = painter(canvas, {parts: !!(o.part || o.only)}); if (!P) { canvas.classList.add('none'); return null; }
-    const still = matchMedia('(prefers-reduced-motion: reduce)'); let q = 1, clock = o.ahead || 0, raf = 0, last = 0, drawn = 0, w = 0, h = 0, seen = true, first = false, slow = 0, fine = 0, dirty = true;
-    const size = () => { w = canvas.clientWidth; h = canvas.clientHeight; const d = Math.min(devicePixelRatio || 1, 2) * q, W = Math.max(1, Math.round(w * d)), H = Math.max(1, Math.round(h * d)); if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; } dirty = true; };
+    const still = matchMedia('(prefers-reduced-motion: reduce)'); let step = LITTLE ? 3 : 0, clock = o.ahead || 0, raf = 0, last = 0, drawn = 0, w = 0, h = 0, seen = true, first = false, late = 0, good = 0, ups = 0, dirty = true, held = 0, beat = 16.7, gaps = [], settle = 0, blank = true;
+    const R = () => LADDER[step];
+    const size = () => { w = canvas.clientWidth; h = canvas.clientHeight; const d = Math.min(devicePixelRatio || 1, 2) * R().q, W = Math.max(1, Math.round(w * d)), H = Math.max(1, Math.round(h * d)); if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; dirty = blank = true; } };
     const look = () => { const t = o.tone(), L = {...o.shape}; for (const k of TONES) L[k] = t[k]; return L; };
+    const to = (n, ms) => { step = n; late = good = 0; settle = ms + 700; size(); if (dirty) paint(ms); if (o.changed) o.changed(); };
     function frame(ms) {
-      raf = 0; const gap = last ? ms - last : 16; last = ms; if (!still.matches) clock += Math.min(gap, 50) / 1000 * (o.pace || 1);
-      paint(ms);
-      // half a second of late frames in a row: one step softer. Eight good seconds: one step back
-      if (first && !still.matches) { if (gap > 34) { slow += gap; fine = 0; } else { slow = Math.max(0, slow - gap * 2); fine += gap; } if (slow > 500 && q > .5) { q = Math.max(.5, q - .2); slow = 0; size(); paint(ms); } else if (fine > 8000 && q < 1) { q = Math.min(1, q + .1); fine = 0; size(); paint(ms); } }
+      raf = 0; const gap = last ? ms - last : 0; last = ms;
+      const resting = held > 1 || (held && R().rest); if (!still.matches && gap && !resting) clock += Math.min(gap, 50) / 1000 * (o.pace || 1);
+      if (gap > 3 && gap < 100) { gaps.push(gap); if (gaps.length >= 40) { beat = Math.max(4, gaps.sort((a, b) => a - b)[8]); gaps = []; } }
+      paint(ms, resting);
+      if (first && gap && gap < 250 && ms > settle && !still.matches) {
+        if (gap > beat * 1.5) { late += gap; good = 0; } else { late = Math.max(0, late - gap * 1.5); good += gap; }
+        if (late > 330 && step < LADDER.length - 1) to(step + 1, ms); else if (good > 10000 && step > (LITTLE ? 2 : 0) && ups < 2) { ups++; to(step - 1, ms); }
+      }
       go();
     }
     // a canvas given a new size is empty, and this one is black when it is empty: it is drawn again in the same breath, always
-    function paint(ms) {
-      if (w && h && (!o.shown || o.shown()) && (dirty || (o.moved && o.moved()) || (!still.matches && ms - drawn > 25))) {
-        const by = o.part ? o.part() : 0; if (P.draw(look(), clock, w, h, canvas.width / w, null, by > 0 ? {at: o.eye(), by} : null, typeof o.only === 'function' ? o.only() : o.only)) { drawn = ms; dirty = false; if (!first) { first = true; canvas.classList.add('on'); } }
-      }
+    function paint(ms, resting) {
+      if (!w || !h || (o.shown && !o.shown())) return; const moved = o.moved && o.moved(), due = ms - drawn > R().every - 5;
+      if (!(moved || (dirty && (due || blank)) || (due && !still.matches && !resting))) return;
+      const by = o.part ? o.part() : 0; if (!P.draw(look(), clock, w, h, canvas.width / w, null, by > 0 ? {at: o.eye(), by} : null, typeof o.only === 'function' ? o.only() : o.only)) return;
+      drawn = ms; dirty = blank = false; if (!first) { first = true; settle = ms + 1500; canvas.classList.add('on'); if (o.changed) o.changed(); }
     }
     const go = () => { if (!raf && seen && !document.hidden) raf = requestAnimationFrame(frame); };
-    new IntersectionObserver(es => { seen = es[0].isIntersecting; last = 0; go(); }, {rootMargin: '80px'}).observe(canvas); new ResizeObserver(() => { size(); if (first) paint(performance.now()); go(); }).observe(canvas); document.addEventListener('visibilitychange', () => { last = 0; go(); }); size(); go();
-    return {again() { dirty = true; go(); }, get q() { return q; }, get clock() { return clock; }};
+    new IntersectionObserver(es => { seen = es[0].isIntersecting; last = 0; go(); }, {rootMargin: '80px'}).observe(canvas); new ResizeObserver(() => { size(); if (first) paint(performance.now()); go(); }).observe(canvas); document.addEventListener('visibilitychange', () => { last = 0; go(); }); canvas.addEventListener('webglcontextrestored', () => { dirty = blank = true; go(); }); size(); go();
+    return {again() { dirty = true; go(); }, hold(on) { held = +on; }, slower() { if (step < LADDER.length - 1) to(step + 1, performance.now()); }, get step() { return step; }, get beat() { return beat; }, get q() { return R().q; }, get clock() { return clock; }};
   }
-  window.Sky = {LOOKS, mix, painter, Touch, live, hex};
+  window.Sky = {LOOKS, mix, painter, Touch, live, hex, LITTLE};
   // its two pictures, made while nothing else is going on
   addEventListener('load', () => (window.requestIdleCallback || (f => setTimeout(f, 600)))(() => pictures()));
 })();
