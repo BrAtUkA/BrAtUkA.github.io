@@ -74,8 +74,8 @@ void main() {
 }`;
   const SKY = `#version 300 es
 precision highp float;
-uniform vec2 u_from, u_across, u_down, u_view, u_pointer, u_vel; uniform vec4 u_bendAt, u_skyAt, u_litAt, u_bendIn, u_skyIn, u_litIn;
-uniform vec3 u_main, u_low, u_mid, u_high, u_glow, u_page, u_brushA, u_brushB; uniform float u_fade, u_warp, u_flip, u_film, u_front, u_relief, u_touch, u_radius, u_dpr, u_top;
+uniform vec2 u_from, u_across, u_down, u_view, u_pointer, u_vel, u_eye; uniform vec4 u_bendAt, u_skyAt, u_litAt, u_bendIn, u_skyIn, u_litIn;
+uniform vec3 u_main, u_low, u_mid, u_high, u_glow, u_page, u_brushA, u_brushB; uniform float u_fade, u_warp, u_flip, u_film, u_front, u_relief, u_touch, u_radius, u_dpr, u_top, u_part;
 uniform sampler2D u_clouds, u_brush, u_grain; out vec4 o;
 float brush(vec2 at, vec3 w) { return dot(textureLod(u_brush, (1. + fract(at / 32.) * 256.) / 258., 0.).rgb * 2. - 1., w); }
 vec3 masks(vec2 uv) { return textureLod(u_clouds, clamp(u_skyAt.xy + uv * u_skyAt.zw, u_skyIn.xy, u_skyIn.zw), 0.).rgb; }
@@ -87,6 +87,9 @@ void main() {
     wake = exp(-(s * s + across * across) / (u_radius * u_radius)) * u_touch * clamp(speed / 900., 0., 1.);
     at += -dir * wake * u_radius * .20 - side * (across / (abs(across) + u_radius * .35)) * wake * u_radius * .05;
   }
+  // parting, the sky rushes outwards from the eye, most where it has just given way, as clouds do past a window
+  float reach = length(local - u_eye) / length(max(u_eye, u_view - u_eye));
+  if (u_part > 0.) at = u_eye + (at - u_eye) * (1. - .42 * u_part * exp(-1.6 * max(0., reach - u_part)));
   vec3 bend = (textureLod(u_clouds, clamp(u_bendAt.xy + at * u_bendAt.zw, u_bendIn.xy, u_bendIn.zw), 0.).rgb - .5) / .45;
   vec2 uv = u_from + u_across * at.x + u_down * at.y + vec2(bend.x * 2., bend.y) * u_warp;
   uv += (brush(uv * 18. + vec2(24.91, 0.), u_brushA) + brush(uv * 39.6 + vec2(19.94, 0.), u_brushB) * .5) * .02; uv.y -= .09;
@@ -102,7 +105,13 @@ void main() {
   }
   vec3 film = textureLod(u_grain, (floor(mod(local, 256.)) + .5) / 256., 0.).rgb; col += (film.b - .5) / 255.; col = mix(col, u_high, wake * .05);
   float n = (film.r + film.g) * .5; col = mix(col, mix(2. * col * n, 1. - 2. * (1. - col) * (1. - n), step(.5, col)), u_film);
-  o = vec4(col, 1.);
+  float whole = 1.;
+  if (u_part > 0.) {                                      // the open blue goes first and the white of a cloud last, in strands drawn by the brush
+    float strands = brush(uv * 9. + vec2(3.7, 11.), u_brushA) * .5 + brush(uv * 21. + vec2(17., 5.), u_brushB) * .25;
+    whole = smoothstep(0., .34, reach + .34 * lA * lB + .16 * lA + .20 * strands + .10 * bend.x - mix(-.30, 1.36, u_part));
+    col = mix(col, u_high, whole * (1. - whole) * 4. * .38);                    // the light behind comes through where it is thin
+  }
+  o = vec4(col, 1.) * whole;
 }`;
 
   // the brush (three pictures of smooth noise in one, 32 cells across, that repeat without a join) and the grain
@@ -142,8 +151,8 @@ void main() {
   }
   const weights = z => { const at = z % 3, i = Math.floor(at) % 3, f = at - Math.floor(at), t = f * f * (3 - 2 * f) * Math.PI / 2, w = [0, 0, 0]; w[i] = Math.cos(t); w[(i + 1) % 3] = Math.sin(t); return w; };
 
-  function painter(canvas, {fade = 1, page = [0, 0, 0]} = {}) {
-    const gl = canvas.getContext('webgl2', {antialias: false, alpha: false, depth: false, powerPreference: 'low-power'}); if (!gl) return null;
+  function painter(canvas, {fade = 1, page = [0, 0, 0], parts = false} = {}) {        // parts: it can part (draw's last argument), and what is behind it shows
+    const gl = canvas.getContext('webgl2', {antialias: false, alpha: parts, depth: false, powerPreference: 'low-power'}); if (!gl) return null;
     let P = null, small = null, fbo = null, tw = 0, th = 0;
     // compiled in the background where the browser can: asking how it went any sooner would hold the page up for it
     const later = gl.getExtension('KHR_parallel_shader_compile');
@@ -166,7 +175,7 @@ void main() {
     canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); P = null; }); canvas.addEventListener('webglcontextrestored', () => { try { build(); } catch (e) {} });
     return {
       lost: () => !P,
-      draw(L, clock, w, h, dpr, touch) {
+      draw(L, clock, w, h, dpr, touch, parting) {        // parting: {at: [x, y], by: 0 to 1}
         if (!P || w < 1 || h < 1 || !P.clouds.ready() || !P.sky.ready()) return false;
         const M = map(w, h, L), t = (L.start + clock * L.speed) * .85;
         if (M.W > tw || M.H > th) { tw = Math.max(tw, Math.ceil(M.W / 64) * 64); th = Math.max(th, Math.ceil(M.H / 64) * 64); if (small) gl.deleteTexture(small); small = texture(tw, th, null, gl.LINEAR); gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, small, 0); }
@@ -175,7 +184,7 @@ void main() {
         gl.bindFramebuffer(gl.FRAMEBUFFER, null); const pw = Math.ceil(w * dpr), ph = Math.ceil(h * dpr); gl.viewport(0, canvas.height - ph, pw, ph); gl.useProgram(P.sky.p);
         const S = r => [r[0] / tw, r[1] / th, r[2] / tw, r[3] / th];
         P.sky.set({from: M.from, across: M.across, down: M.down, view: [w, h], bendAt: S(M.bendAt), skyAt: S(M.m.at), litAt: S(M.l.at), bendIn: S(M.bendIn), skyIn: S(M.m.within), litIn: S(M.l.within), main: L.main, low: L.low, mid: L.mid, high: L.high, glow: L.glow, page,
-          brushA: weights(t * .3), brushB: weights(t * .4 + 1.5), fade, warp: M.warp, flip: (Math.sin(t) + 1) / 2, film: L.grain / 200, front: L.front, relief: L.relief, pointer: touch ? touch.at : [0, 0], vel: touch ? touch.v : [0, 0], touch: touch ? touch.here : 0, radius: M.radius, dpr, top: canvas.height});
+          brushA: weights(t * .3), brushB: weights(t * .4 + 1.5), fade, warp: M.warp, flip: (Math.sin(t) + 1) / 2, film: L.grain / 200, front: L.front, relief: L.relief, pointer: touch ? touch.at : [0, 0], vel: touch ? touch.v : [0, 0], touch: touch ? touch.here : 0, radius: M.radius, dpr, top: canvas.height, eye: parting ? parting.at : [0, 0], part: parting ? parting.by : 0});
         [[P.sky.u.u_clouds, small], [P.sky.u.u_brush, P.brush], [P.sky.u.u_grain, P.grain]].forEach(([l, x], i) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, x); gl.uniform1i(l, i); }); gl.activeTexture(gl.TEXTURE0);
         gl.drawArrays(gl.TRIANGLES, 0, 3); return true;
       },
