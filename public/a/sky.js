@@ -217,15 +217,19 @@ void main() {
     const look = () => { const t = o.tone(), L = {...o.shape}; for (const k of TONES) L[k] = t[k]; return L; };
     function frame(ms) {
       raf = 0; const gap = last ? ms - last : 16; last = ms; if (!still.matches) clock += Math.min(gap, 50) / 1000 * (o.pace || 1);
+      paint(ms);
+      // half a second of late frames in a row: one step softer. Eight good seconds: one step back
+      if (first && !still.matches) { if (gap > 34) { slow += gap; fine = 0; } else { slow = Math.max(0, slow - gap * 2); fine += gap; } if (slow > 500 && q > .5) { q = Math.max(.5, q - .2); slow = 0; size(); paint(ms); } else if (fine > 8000 && q < 1) { q = Math.min(1, q + .1); fine = 0; size(); paint(ms); } }
+      go();
+    }
+    // a canvas given a new size is empty, and this one is black when it is empty: it is drawn again in the same breath, always
+    function paint(ms) {
       if (w && h && (!o.shown || o.shown()) && (dirty || (o.moved && o.moved()) || (!still.matches && ms - drawn > 25))) {
         const by = o.part ? o.part() : 0; if (P.draw(look(), clock, w, h, canvas.width / w, null, by > 0 ? {at: o.eye(), by} : null, typeof o.only === 'function' ? o.only() : o.only)) { drawn = ms; dirty = false; if (!first) { first = true; canvas.classList.add('on'); } }
       }
-      // half a second of late frames in a row: one step softer. Eight good seconds: one step back
-      if (first && !still.matches) { if (gap > 34) { slow += gap; fine = 0; } else { slow = Math.max(0, slow - gap * 2); fine += gap; } if (slow > 500 && q > .5) { q = Math.max(.5, q - .2); slow = 0; size(); } else if (fine > 8000 && q < 1) { q = Math.min(1, q + .1); fine = 0; size(); } }
-      go();
     }
     const go = () => { if (!raf && seen && !document.hidden) raf = requestAnimationFrame(frame); };
-    new IntersectionObserver(es => { seen = es[0].isIntersecting; last = 0; go(); }, {rootMargin: '80px'}).observe(canvas); new ResizeObserver(() => { size(); go(); }).observe(canvas); document.addEventListener('visibilitychange', () => { last = 0; go(); }); size(); go();
+    new IntersectionObserver(es => { seen = es[0].isIntersecting; last = 0; go(); }, {rootMargin: '80px'}).observe(canvas); new ResizeObserver(() => { size(); if (first) paint(performance.now()); go(); }).observe(canvas); document.addEventListener('visibilitychange', () => { last = 0; go(); }); size(); go();
     return {again() { dirty = true; go(); }, get q() { return q; }, get clock() { return clock; }};
   }
   window.Sky = {LOOKS, mix, painter, Touch, live, hex};
