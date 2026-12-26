@@ -42,7 +42,7 @@
   --max:92rem;    /* the page column: the hero and the nav run edge to edge, everything else sits in this column */
 }
 *{box-sizing:border-box}
-html,body{background:var(--void);color:var(--bone)}
+html,body{margin:0;background:var(--void);color:var(--bone)}
 body{font-family:var(--f-sans);font-size:var(--t-m);line-height:1.55;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
 a{color:inherit;text-decoration:none}
 :focus-visible{outline:2px solid var(--signal);outline-offset:4px}
@@ -82,6 +82,8 @@ a{color:inherit;text-decoration:none}
 .intro p strong{color:var(--bone);font-weight:500}
 .acts{display:flex;flex-wrap:wrap;gap:12px 28px;font-size:clamp(calc(.9375rem * var(--hk)), calc(.86rem * var(--hk) + .18vw), calc(1.075rem * var(--hk)))}
 @media (max-width:760px){ .nav a.opt{display:none} }
+@media (max-width:374px){ .top .wrap{gap:14px} .nav{gap:11px} }   /* the same four links fit down to 320 px */
+@media (max-width:339px){ .nav{gap:9px;font-size:.78rem} .brand{font-size:.9rem} }
 
 /* case studies: home Projects and /projects/ (gen_projects.py writes the markup) */
 .cs{display:grid;grid-template-columns:minmax(0, 1.3fr) minmax(0, 1fr);gap:clamp(24px, 4.4vw, 72px);align-items:center;padding-block:clamp(26px, 3.6vw, 48px);border-top:1px solid var(--hair)}

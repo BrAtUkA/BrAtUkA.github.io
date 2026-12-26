@@ -27,7 +27,7 @@
 <script src="a/vt.js?v=7181872b"></script>
 <link rel="icon" href="a/favicon.svg?v=201c26f2" type="image/svg+xml">
 <link rel="preload" href="a/hero-home.webp?v=255a041d" as="image">
-<link rel="preload" href="a/hero.js?v=c76f328b" as="script">
+<link rel="preload" href="a/hero.js?v=437fb2ce" as="script">
 <link rel="preload" href="a/glass-refraction.png?v=575c7583" as="image">
 <link rel="preload" href="a/fonts/geist-latin.woff2?v=91da2c05" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="a/fonts/geist-mono-latin.woff2?v=d8f727de" as="font" type="font/woff2" crossorigin>
@@ -52,7 +52,7 @@
   --max:92rem;    /* the page column: the hero and the nav run edge to edge, everything else sits in this column */
 }
 *{box-sizing:border-box}
-html,body{background:var(--void);color:var(--bone)}
+html,body{margin:0;background:var(--void);color:var(--bone)}
 body{font-family:var(--f-sans);font-size:var(--t-m);line-height:1.55;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
 a{color:inherit;text-decoration:none}
 :focus-visible{outline:2px solid var(--signal);outline-offset:4px}
@@ -92,6 +92,8 @@ a{color:inherit;text-decoration:none}
 .intro p strong{color:var(--bone);font-weight:500}
 .acts{display:flex;flex-wrap:wrap;gap:12px 28px;font-size:clamp(calc(.9375rem * var(--hk)), calc(.86rem * var(--hk) + .18vw), calc(1.075rem * var(--hk)))}
 @media (max-width:760px){ .nav a.opt{display:none} }
+@media (max-width:374px){ .top .wrap{gap:14px} .nav{gap:11px} }   /* the same four links fit down to 320 px */
+@media (max-width:339px){ .nav{gap:9px;font-size:.78rem} .brand{font-size:.9rem} }
 
 /* case studies: home Projects and /projects/ (gen_projects.py writes the markup) */
 .cs{display:grid;grid-template-columns:minmax(0, 1.3fr) minmax(0, 1fr);gap:clamp(24px, 4.4vw, 72px);align-items:center;padding-block:clamp(26px, 3.6vw, 48px);border-top:1px solid var(--hair)}
@@ -158,9 +160,11 @@ main > section > :not(.obj){position:relative;z-index:1}
   opacity:0;transition:opacity 1.4s cubic-bezier(.2,.7,.2,1)}
 .obj.in,html:not(.js) .obj{opacity:var(--o, 1)}
 .obj[data-depth=front]{z-index:2}
+/* the ring comes out from under the first screen: it fades in below that edge (cut by it, it ended in a flat line) */
+.obj[data-depth=back]{-webkit-mask-image:linear-gradient(180deg, transparent var(--m0, 36%), #000 var(--m1, 78%));mask-image:linear-gradient(180deg, transparent var(--m0, 36%), #000 var(--m1, 78%))}
 .obj > i{display:block;will-change:transform;rotate:var(--r, 0deg)}
 .obj img,.obj canvas{display:block;width:100%;height:auto}
-@media (max-width:760px){ .obj{top:var(--ym, var(--y));width:var(--wm, var(--w))} .obj.dm{display:none} }
+@media (max-width:760px){ .obj{top:var(--ym, var(--y));width:var(--wm, var(--w))} .obj.dm{display:none} .obj[data-depth=back]{--m0:46%;--m1:74%} }
 
 
 
@@ -201,7 +205,7 @@ footer{display:flex;flex-wrap:wrap;justify-content:space-between;gap:12px;paddin
     <div class="wrap">
       <a class="brand" href="#top">BrAtUkA</a>
       <nav class="nav" aria-label="Sections">
-        <a href="#work">Projects</a><a href="#art" class="opt">Renders</a><a href="#gallery" class="opt">Gallery</a><a href="#about" class="opt">About</a><a href="#contact">Contact</a>
+        <a href="#work">Projects</a><a href="#art">Renders</a><a href="#gallery">Gallery</a><a href="#about" class="opt">About</a><a href="#contact">Contact</a>
       </nav>
     </div>
   </header>
@@ -330,7 +334,7 @@ document.getElementById('copy').addEventListener('click', async (e) => {
 });
 
 </script>
-<script src="a/hero.js?v=c76f328b"></script>
+<script src="a/hero.js?v=437fb2ce"></script>
 <script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "7843eeedb74a474bb600a71c283bb00d"}'></script>
 </body>
 </html>

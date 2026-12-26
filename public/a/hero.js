@@ -305,7 +305,8 @@ void main() {
   // the right, more room to its left), data-use-n="-15,15" when it is centred above them. Only that slice is loaded.
   const range = (v) => { const a = String(v || '').split(',').map(Number); return a.length === 2 && a.every(Number.isFinite) ? a : null; };
   const AVAIL = [-FR * FD, (FN - 1 - FR) * FD];
-  const TURN = { step: COARSE ? 2 : 1, n: 0, i0: 0, use: AVAIL, ready: false, aspect: 1, mix: 0 };
+  // lo..hi: the frames that have arrived, an unbroken run around the rest pose. The B turns as far as they reach.
+  const TURN = { step: COARSE ? 2 : 1, n: 0, i0: 0, use: AVAIL, lo: 0, hi: 0, ready: false, whole: false, aspect: 1, mix: 0 };
   const pickRange = (wide) => {
     const u = range(wide ? hero.dataset.use : hero.dataset.useN) || AVAIL;
     TURN.use = [Math.max(AVAIL[0], Math.min(0, u[0])), Math.min(AVAIL[1], Math.max(0, u[1]))];
@@ -349,16 +350,17 @@ void main() {
     const n = (st.mx * W - B0.x) / Math.max(1, B0.x);
     const u = .5 * Math.max(-1, Math.min(1, n)), v = st.my - .5, sc = Math.min(1, st.scroll / H);
     // in frames: the pointer's share of the frames left of rest (data-ta scales it), minus the scroll turning it away
-    const aim = Math.max(TURN.use[0], Math.min(TURN.use[1], n * -TURN.use[0] * FA)) - 18 * sc;    // one rate: the left edge is the left end
-    // The frames arrive after the intro, by which time the pointer may already be asking for an angle. They take over
-    // from the still plate at the rest pose (the same picture, so the switch is invisible) and the B then turns over
-    // to the pointer at an unhurried pace, instead of two different angles crossfading.
-    // A spring (critically damped) carries it from the rest pose to the pointer's angle: it gets going quickly and
-    // lands softly, settling in about 0.8 s; after that the angle follows the pointer directly.
+    const want = Math.max(TURN.use[0], Math.min(TURN.use[1], n * -TURN.use[0] * FA)) - 18 * sc;    // one rate: the left edge is the left end
+    // no further than the frames that are in (loadTurn brings them from the rest pose outwards)
+    const at = (l) => (TURN.i0 + l * TURN.step - FR) * FD, aim = TURN.whole ? want : Math.max(at(TURN.lo), Math.min(at(TURN.hi), want));
+    // The frames take over from the still plate at the rest pose (the same picture, so the switch is invisible), and
+    // the pointer may already be asking for an angle. A spring (critically damped) carries the B there: it gets going
+    // quickly and lands softly, settling in about 0.8 s. It stays on while frames are still arriving, so the range
+    // opening is never a step; after that the angle follows the pointer directly.
     if (TURN.ready && !TURN.at) { TURN.at = now; TURN.d = 0; TURN.v = 0; }
     if (TURN.at && !TURN.free) {
       for (let k = 0, n = Math.max(1, Math.ceil(dt / .008)), h = dt / n; k < n; k++) [TURN.d, TURN.v] = spring(TURN.d, TURN.v, aim, 7.5, h);
-      if (now - TURN.at > 1500) TURN.free = true;
+      if (TURN.whole && now - Math.max(TURN.at, TURN.wholeAt) > 1200) TURN.free = true;
     }
     const deg = TURN.free ? aim : TURN.at ? TURN.d : 0;
     const layer = (FR + deg / FD - TURN.i0) / TURN.step;                  // which loaded frame
@@ -371,7 +373,7 @@ void main() {
       // one light sweep across the glass on load, then the light pool follows the pointer; at idle the light drifts
       pool: (() => { const k = outCubic((t - .4) / 2.4); const px = bN + .04 + (st.sx - bN) * .36 + .07 * Math.sin(st.phase);
         return [-.25 + (px + .25) * k, .24 + v * .14 + .035 * Math.sin(st.phase * .63)]; })(),
-      frame: Math.max(0, Math.min(TURN.n - 1, layer)),
+      frame: Math.max(TURN.lo, Math.min(TURN.hi, layer)),
       fade: outCubic((t - .1) / 1.2) * (1 - .35 * sc),
     };
   }
@@ -380,7 +382,7 @@ void main() {
     if (!drew) {
       drew = true;
     }
-    if (DEBUG) { window.__frame = s.frame; window.__turn = { n: TURN.n, ready: TURN.ready, use: TURN.use, gyro: gyroOn, seen, tx }; }   // tests read the turn
+    if (DEBUG) { window.__frame = s.frame; window.__turn = { n: TURN.n, ready: TURN.ready, whole: TURN.whole, lo: TURN.lo, hi: TURN.hi, use: TURN.use, gyro: gyroOn, seen, tx }; }   // tests read the turn
     gl.uniform1i(U.uPlate, 0); gl.uniform1i(U.uRefr, 1);
     gl.uniform2f(U.uRes, cv.width, cv.height); gl.uniform1f(U.uDpr, dpr);
     const turning = LOOK.turn > .5 && TURN.ready;   // the plate and the frames share one box, so the size never changes
@@ -464,7 +466,7 @@ void main() {
     try {
       setup();
       if (IMG.plate) { upload(0, IMG.plate, { premult: true }); upload(1, IMG.refr, { repeat: true, mips: false }); }
-      if (TURN.ims) uploadTurn(TURN.ims);
+      if (TURN.n) loadTurn();                               // the frames again, from the cache
       layout();
     } catch (err) { console.error(err); fallback('could not rebuild after a lost context: ' + err.message); return; }
     diag.why.push('context restored'); report();
@@ -485,39 +487,65 @@ void main() {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, repeat ? gl.REPEAT : gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   };
   const IMG = {};
-  // uploaded a few at a time, one slice per frame (about 4 ms of work each), so the page never stalls; mipmaps only
-  // where the B is drawn much smaller than the frames (a phone), generated once at the end
-  function uploadTurn(ims) {
-      const [w0, h0] = dims(ims[0]), small = Hb * dpr < h0 * .5, lv = small ? 1 + Math.floor(Math.log2(Math.max(w0, h0))) : 1;
-      const tex = gl.createTexture(); gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D_ARRAY, tex);
-      gl.texStorage3D(gl.TEXTURE_2D_ARRAY, lv, gl.RGBA8, w0, h0, TURN.n);
-      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, small ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  // The turntable frames, into one texture array. They come from the rest pose outwards, and the B may turn as far as
+  // they reach on each side, so it answers the pointer from the first few on; the range opens faster than the B turns.
+  // Fetched as files, six at a time and behind everything the page needs; decoded off the main thread
+  // (createImageBitmap from the blob; from an <img> the decode can land on it); handed to the graphics chip one or two
+  // per frame (at most 4 ms), and not while a page transition runs. Each picture is let go once it is there.
+  let turnRun = 0;
+  function loadTurn(cachedOnly) {
+    const run = ++turnRun;
+    pickRange(WIDE);
+    const N = TURN.n, rest = Math.max(0, Math.min(N - 1, Math.round((FR - TURN.i0) / TURN.step)));
+    Object.assign(TURN, { lo: rest, hi: rest, ready: false, whole: false, free: false, at: 0, mix: 0 });
+    const order = [rest]; for (let d = 1; order.length < N; d++) { if (rest - d >= 0) order.push(rest - d); if (rest + d < N) order.push(rest + d); }
+    const url = (l) => `${TURN_SRC}${TURN.i0 + l * TURN.step}.webp${hero.dataset.tv ? '?v=' + hero.dataset.tv : ''}`;
+    const one = (u) => window.createImageBitmap
+      ? fetch(u, cachedOnly ? { cache: 'only-if-cached', mode: 'same-origin' } : { priority: 'low' }).then((r) => { if (!r.ok) throw new Error(r.status); return r.blob(); })
+        .then((b) => createImageBitmap(b, { premultiplyAlpha: 'premultiply', colorSpaceConversion: 'none' }))
+      : load(u).then((im) => bitmap(im, true));
+    const have = new Array(N).fill(false), queue = [];
+    let tex = null, small = false, next = 0, left = N, pumping = false;
+    const make = (im) => {
+      const [w0, h0] = dims(im); small = Hb * dpr < h0 * .5;             // mipmaps only where the B is drawn much smaller than the frames
+      tex = gl.createTexture(); gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D_ARRAY, tex);
+      gl.texStorage3D(gl.TEXTURE_2D_ARRAY, small ? 1 + Math.floor(Math.log2(Math.max(w0, h0))) : 1, gl.RGBA8, w0, h0, N);
+      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
       gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-      let i = 0;
-      const slice = () => {
-        if (lost) return;
+      TURN.aspect = w0 / h0;
+      if (window.__heavy) window.__heavy('turn frames upload');
+    };
+    const put = () => {
+      pumping = false; if (lost || run !== turnRun || !queue.length) return;
+      const t = performance.now();
+      do {
+        const [l, im] = queue.shift(); if (!tex) make(im);
+        const [w0, h0] = dims(im);
         gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D_ARRAY, tex);
         gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true); gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
-        const t = performance.now();
-        do { gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, i, w0, h0, 1, gl.RGBA, gl.UNSIGNED_BYTE, ims[i]); i++; } while (i < ims.length && performance.now() - t < 4);
-        if (i < ims.length) { next(); return; }
-        if (small) gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
-        TURN.aspect = w0 / h0; TURN.ready = true;
-      };
-      // one slice per frame (on a timer while the page is prepared unseen: it draws no frames then), and none while a
-      // page transition runs (an upload then would hold the graphics chip mid-transition)
-      const next = () => { if (document.prerendering) setTimeout(slice, 16); else if (window.__busy && window.__busy()) window.__quiet(() => requestAnimationFrame(slice)); else requestAnimationFrame(slice); };
-      if (window.__heavy) window.__heavy('turn frames upload');
-      next();
-  }
-  function loadTurn() {                                   // turntable frames load after the hero is up, into one texture array
-    pickRange(WIDE);
-    // fetched as files and decoded by createImageBitmap from the blob, which happens off the main thread (from an <img>,
-    // the decode can land on it)
-    const one = (u) => window.createImageBitmap ? fetch(u).then((r) => { if (!r.ok) throw new Error(r.status); return r.blob(); })
-      .then((b) => createImageBitmap(b, { premultiplyAlpha: 'premultiply', colorSpaceConversion: 'none' })) : load(u).then((im) => bitmap(im, true));
-    Promise.all(Array.from({ length: TURN.n }, (_, i) => one(`${TURN_SRC}${TURN.i0 + i * TURN.step}.webp${hero.dataset.tv ? '?v=' + hero.dataset.tv : ''}`)))
-      .then((ims) => { TURN.ims = ims; uploadTurn(ims); }).catch((e) => console.warn('turn frames unavailable', e));
+        gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, l, w0, h0, 1, gl.RGBA, gl.UNSIGNED_BYTE, im);
+        if (im.close) im.close();
+        have[l] = true; left--;
+        while (TURN.lo > 0 && have[TURN.lo - 1]) TURN.lo--;
+        while (TURN.hi < N - 1 && have[TURN.hi + 1]) TURN.hi++;
+      } while (queue.length && !COARSE && performance.now() - t < 4);
+      if (have[rest]) TURN.ready = true;
+      if (!left) {
+        if (small) { gl.generateMipmap(gl.TEXTURE_2D_ARRAY); gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); }
+        TURN.whole = true; TURN.wholeAt = performance.now();
+      }
+      pump();
+    };
+    // on a timer while the page is prepared unseen (it draws no frames then)
+    const pump = () => {
+      if (pumping || !queue.length) return; pumping = true;
+      if (document.prerendering) setTimeout(put, 16); else if (window.__busy && window.__busy()) window.__quiet(() => requestAnimationFrame(put)); else requestAnimationFrame(put);
+    };
+    const fetchNext = () => {
+      if (next >= N || run !== turnRun) return Promise.resolve();
+      const l = order[next++]; return one(url(l)).then((im) => { if (run !== turnRun) return; queue.push([l, im]); pump(); return fetchNext(); });
+    };
+    return Promise.all(Array.from({ length: 6 }, fetchNext));
   }
   Promise.all([load(PLATE_SRC).then((im) => bitmap(im, true)), load(BASE + 'a/glass-refraction.png').then((im) => bitmap(im, false))]).then(([plateImg, refrImg]) => {
     try { setupFinish(); } catch (e) { console.error(e); fallback('shader error: ' + e.message); return; }
@@ -544,13 +572,16 @@ void main() {
     } catch (e) { /* keep the intro */ }
     setTimeout(introOver, Math.max(0, t0 + 2800 - performance.now()));   // the glass slide and the light sweep are done by 2.8 s
     if (document.fonts) document.fonts.ready.then(() => { layout(); if (!running) draw(state(performance.now(), 0)); });
-    // the turn frames come after the intro, once the page is shown, any page transition is over and the page is idle:
-    // fetching, decoding and uploading them is the heaviest thing the page does. A page prepared unseen (on hover) never
-    // fetches them: they are megabytes, and a few hovers would crowd out the page actually clicked
-    const shown = () => new Promise((r) => (document.prerendering ? document.addEventListener('prerenderingchange', r, { once: true }) : r()));
-    if (LOOK.turn > 0 && !POSTER && !STILL && HAS_TURN) Promise.resolve(window.__introDone).then(shown)
-      .then(() => new Promise((r) => (window.__quiet ? window.__quiet(r) : r())))
-      .then(() => new Promise((r) => (window.requestIdleCallback ? requestIdleCallback(r, { timeout: 3000 }) : setTimeout(r, 200)))).then(loadTurn);
+    // the turn frames, as soon as the B is on screen (they used to wait for the intro and an idle moment, so even with
+    // all of them in the cache the B stood still for seconds). A page prepared unseen (on hover) takes them only if they
+    // are in the cache already: they are megabytes, and a few hovers would crowd out the page actually clicked
+    if (LOOK.turn > 0 && !POSTER && !STILL && HAS_TURN) {
+      const go = () => loadTurn().catch((e) => { if (!TURN.ready) console.warn('turn frames unavailable', e); });
+      if (document.prerendering) {
+        const shown = new Promise((r) => document.addEventListener('prerenderingchange', r, { once: true }));
+        loadTurn(true).catch(() => { turnRun++; shown.then(go); });
+      } else requestAnimationFrame(() => requestAnimationFrame(go));
+    }
     report();
     // test hook: ?lose loses the context 3 s in (?lose=hold keeps it lost) to check the recovery
     if (flags.has('lose')) { const ext = gl.getExtension('WEBGL_lose_context'); setTimeout(() => { ext.loseContext(); if (flags.get('lose') !== 'hold') setTimeout(() => ext.restoreContext(), 800); }, 3000); }
