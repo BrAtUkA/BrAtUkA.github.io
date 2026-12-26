@@ -162,7 +162,8 @@
   addEventListener('resize', () => { which = -1; if (cur !== null) fill(cur); go(); });
   function frame(ms) {
     raf = 0; const dt = Math.min(.25, last ? (ms - last) / 1000 : 0); last = ms; if (!still.matches) clock += dt; begun += dt;
-    const h = clockOf(); hour = hour === null || still.matches ? h : hour + (h - hour) * (1 - Math.exp(-dt * 7)); if (Math.abs(h - hour) < .004) hour = h; light(hour);
+    const h = clockOf(); hour = hour === null || still.matches ? h : hour + clamp((h - hour) * (1 - Math.exp(-dt * 7)), -dt * 7, dt * 7);     // however the page is flung, the light goes from day to night in no less than a breath
+    if (Math.abs(h - hour) < .004) hour = h; light(hour);
     if (seen || cur !== null) cards(dt, stage.clientWidth, stage.clientHeight); days(); rests();
     if (cur !== null) { M.step(dt); if (M.still(.0012)) M.rest(M.to); drawSheet(); } if (pressed) { G.step(dt); if (G.still(.0015)) G.rest(G.to); drawPass(); }
     if (part !== goal) { part = still.matches ? goal : goal > part ? Math.min(goal, part + dt / 1.05) : Math.max(goal, part - dt / .8); cover.style.visibility = part < 1 ? '' : 'hidden'; }
