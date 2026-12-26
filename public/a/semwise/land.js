@@ -5,7 +5,7 @@
 //   - Nothing on the landing answers the pointer but the one card under it: it turns to face you, and that is all.
 //   - A card isn't tilted by hand. It is turned by where it hangs, as if all were flying out of the word.
 //   - No two cards touch at rest, nor any the words. So one that is picked up can come to the front unseen.
-//   - As the page is scrolled they fly out past you, to the sides and right off the screen, never half way.
+//   - As the page is scrolled they drift apart, gently. On a phone, never past its sides. The amounts are settled: PLAN.md, Y5.
 //   - A held card is where the hand is, whatever the page does under it.
 //   - What opens is one movement on one spring, and its last frame is the picture that was there before it.
 //   - Nothing runs while nothing happens: the drift and the leaving are the browser's own (CSS), the springs stop when still.
@@ -16,6 +16,8 @@
   const root = document.documentElement, D = JSON.parse($('#data').textContent), {Spring} = Card, kind = root.dataset.kind;
   const hero = $('.hero'), stage = $('.stage'), mid = $('.mid'), keep = $('.keep');
   const wide_ = () => document.documentElement.clientWidth;                     // the page's width: innerWidth counts the scrollbar
+  // the page may be scrolled by part of a point; it is painted on whole ones, but says where it is with the part. What flies home needs where it is painted
+  const painted = () => { const D = devicePixelRatio || 1; return scrollY - Math.round(scrollY * D) / D; };
   const buzz = ms => { try { if (navigator.vibrate) navigator.vibrate(ms); } catch (e) {} };
 
   // ── the sky: one shape and one pace for the whole page, and a day of colours ──
@@ -44,7 +46,7 @@
   function layout() {
     const W = stage.clientWidth; let H; for (const t of T) t.on = false;
     if (TALL.matches) {
-      const under = mid.offsetTop + mid.offsetHeight + 26, inner = Math.min(W, 560) - 34 - 12, wide = [inner * .53, inner * .47], cols = [0, 1].map(c => T.filter(t => t.col[0] === c).sort((a, b) => a.col[1] - b.col[1])), tall = t => wide[t.col[0]] * t.size * t.h / 372, sum = c => c.reduce((s, t) => s + tall(t), 0), gap = 18, long = Math.max(...cols.map(c => sum(c) + (c.length - 1) * gap));
+      const under = mid.offsetTop + mid.offsetHeight + 26, inner = Math.min(W, 560) - 48 - 12, wide = [inner * .53, inner * .47], cols = [0, 1].map(c => T.filter(t => t.col[0] === c).sort((a, b) => a.col[1] - b.col[1])), tall = t => wide[t.col[0]] * t.size * t.h / 372, sum = c => c.reduce((s, t) => s + tall(t), 0), gap = 18, long = Math.max(...cols.map(c => sum(c) + (c.length - 1) * gap));
       H = Math.max(innerHeight * .9, under + long + 34); stage.style.height = H + 'px'; const edge = (W - inner - 12) / 2;
       cols.forEach((c, n) => { const g = c.length > 1 ? Math.min(34, (long - sum(c)) / (c.length - 1)) : 0; let y = under + (long - sum(c) - g * (c.length - 1)) / 2; c.forEach((t, m) => { const w = wide[n] * t.size, h = tall(t), slack = (wide[n] - w) / 2; put(t, (n ? W - edge - wide[1] / 2 : edge + wide[0] / 2) + slack * (m % 2 ? 1 : -1), y + h / 2, w); y += h + g; }); });
     } else {
@@ -59,18 +61,20 @@
     function put(t, x, y, w) {
       t.on = true; t.w = w * HOVER; t.H = t.w * t.h / 372; t.home = [Math.round(x), Math.round(y)]; const S = t.slot.style; S.zIndex = ''; S.left = t.home[0] + 'px'; S.top = t.home[1] + 'px'; t.el.style.width = (t.w * FINE).toFixed(2) + 'px';
       const px = (x / W - .5) * 2, view = Math.min(H, innerHeight), py = clamp(y / view * 2 - 1, -1, 1), tall = TALL.matches; t.turn = tall ? [px * 13 * DEG, -(py - .4) * 9 * DEG] : [px * 20 * DEG, -py * 15 * DEG];
-      // the way out: to the side it hangs on, past the edge with all of it, and larger as it goes by. It begins when the card comes to the upper part of the screen
-      const side = px < 0 ? -1 : 1, near = t.at[3]; t.out = {x: side * ((side < 0 ? x : W - x) + w * (.5 + near * .35) + 40), y: (y / view - .5) * view * .22 * (tall ? 0 : 1), s: 1.3 + near * .3, from: Math.max(0, y - view * (tall ? .56 : .8)), long: view * (tall ? .42 : lerp(.5, 1.02, clamp(y / view)) - near * .1)};
+      // as the page is scrolled by a screen: apart from the middle, those nearer by more, the high ones up as well, all a little larger.
+      // The amounts are settled: PLAN.md, Y5. A phone has no room at its sides: there it is what fits
+      const near = t.at[3], side = px < 0 ? -1 : 1, grow = tall ? 1.07 : 1 + .3 * near, spare = (side < 0 ? x : W - x) - w * grow / 2 - 3;
+      t.out = tall ? {x: side * clamp(spare, 0, 40), y: -near * view * .07, s: grow, from: Math.max(0, y - view * .95), long: view} : {x: (x - W / 2) * .85 * near, y: -Math.max(0, .5 - y / H) * 2 * H * .4 * near, s: grow, from: 0, long: view};
       t.slot.style.setProperty('--z', t.at[3] > 1.05 ? 4 : t.at[3] > .8 ? 3 : 2); S.setProperty('--ox', t.out.x.toFixed(1) + 'px'); S.setProperty('--oy', t.out.y.toFixed(1) + 'px'); S.setProperty('--os', t.out.s.toFixed(3)); S.setProperty('--from', t.out.from.toFixed(0) + 'px'); S.setProperty('--to', (t.out.from + t.out.long).toFixed(0) + 'px');
     }
   }
   // how far out it is at this scroll. The browser does this by itself where it can (land.css, leave); here for the others, and for one that was let go half way
-  const gone = t => { const p = still.matches ? 0 : clamp((scrollY - t.out.from) / t.out.long), e = p * (.5 + .5 * p); return {x: t.out.x * e, y: t.out.y * e, s: lerp(1, t.out.s, e), o: 1 - clamp((p - .72) / .28)}; };
-  function leaving() { if (TIMED) return; for (const t of T) if (t.on && !t.slot.classList.contains('free')) { const g = gone(t), S = t.slot.style; S.translate = `${g.x.toFixed(1)}px ${g.y.toFixed(1)}px`; S.scale = g.s.toFixed(4); S.opacity = g.o.toFixed(3); } }
+  const gone = t => { const p = still.matches ? 0 : clamp((scrollY - t.out.from) / t.out.long); return {x: t.out.x * p, y: t.out.y * p, s: lerp(1, t.out.s, p)}; };
+  function leaving() { if (TIMED) return; for (const t of T) if (t.on && !t.slot.classList.contains('free')) { const g = gone(t), S = t.slot.style; S.translate = `${g.x.toFixed(1)}px ${g.y.toFixed(1)}px`; S.scale = g.s.toFixed(4); } }
   const css = (t, x, y, rx, ry, rz, s) => `translate3d(${(x - t.w * FINE / 2).toFixed(2)}px,${(y - t.H * FINE / 2).toFixed(2)}px,0) perspective(1100px) rotateZ(${rz.toFixed(5)}rad) rotateX(${rx.toFixed(5)}rad) rotateY(${ry.toFixed(5)}rad) scale(${(s / FINE).toFixed(5)})`;
   // how it stands this moment, about the middle of its slot
   function stand(t) { const f = clamp(t.face.at); return {x: t.x.at, y: t.y.at, rx: t.turn[1] * (1 - f) - t.lean[1].at * 5 * DEG * f, ry: -t.turn[0] * (1 - f) + t.lean[0].at * 5 * DEG * f, rz: t.roll.at, s: lerp(1 / HOVER, 1, f) * (1 - t.press.at * .025) * t.grow.at}; }
-  function pose(t) { const p = stand(t); t.el.style.transform = css(t, p.x, p.y, p.rx, p.ry, p.rz, p.s); if (cur === null || cur.t !== t) t.el.style.visibility = 'visible'; }
+  function pose(t) { const p = stand(t); t.el.style.transform = css(t, p.x, p.y, p.rx, p.ry, p.rz, p.s); if (cur === null || cur.it.el !== t.el) t.el.style.visibility = 'visible'; }
 
   // the opening: the cards come up as a pack and are dealt out. It is worked out once and handed to the browser, so nothing the
   // page is busy with can make it stumble
@@ -96,14 +100,14 @@
   for (const t of T) {
     const el = t.el, spot = e => { const r = el.getBoundingClientRect(); return [clamp((e.clientX - r.left) / r.width * 2 - 1, -1, 1), clamp((e.clientY - r.top) / r.height * 2 - 1, -1, 1)]; };
     const lift = () => {                                   // it leaves the page: from here on it is held by the point it was taken by
-      const n = t.hand; if (!n || n.up || n.gone) return; n.up = true; clearTimeout(n.timer); const c = el.getBoundingClientRect(), mx = c.left + c.width / 2, my = c.top + c.height / 2, g = gone(t); t.slot.classList.add('free'); t.slot.style.translate = t.slot.style.scale = t.slot.style.opacity = ''; const o = t.bob.getBoundingClientRect(); if (g.s > 1.001) { t.x.at = mx - o.left; t.y.at = my - o.top; t.grow.at = g.s; } n.off = [o.left + t.x.at - n.at[0], o.top + t.y.at - n.at[1]];
+      const n = t.hand; if (!n || n.up || n.gone) return; n.up = true; clearTimeout(n.timer); const c = el.getBoundingClientRect(), mx = c.left + c.width / 2, my = c.top + c.height / 2, g = gone(t); t.slot.classList.add('free'); t.slot.style.translate = t.slot.style.scale = ''; const o = t.bob.getBoundingClientRect(); if (g.s > 1.001) { t.x.at = mx - o.left; t.y.at = my - o.top; t.grow.at = g.s; } n.off = [o.left + t.x.at - n.at[0], o.top + t.y.at - n.at[1]];
       el.classList.add('held'); t.grow.to = 1; t.slot.style.zIndex = 9; hero.style.zIndex = 20; t.press.to = 0; try { el.setPointerCapture(n.id); } catch (er) {} if (n.touch) buzz(9); wake();
     };
     el.addEventListener('dragstart', e => e.preventDefault()); el.addEventListener('contextmenu', e => { if (t.hand && t.hand.touch) e.preventDefault(); });
     el.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse') { t.over = spot(e); wake(); } }); el.addEventListener('pointerleave', () => { if (!t.hand) { t.over = null; wake(); } });
     el.addEventListener('focus', () => { if (el.matches(':focus-visible')) { t.over = [0, 0]; wake(); } }); el.addEventListener('blur', () => { t.over = null; wake(); });
     el.addEventListener('pointerdown', e => {
-      if (e.button || t.hand) return; t.ate = false; warm(t.i); const touch = e.pointerType === 'touch', at = [e.clientX, e.clientY];
+      if (e.button || t.hand) return; t.ate = false; warm('s' + t.i); const touch = e.pointerType === 'touch', at = [e.clientX, e.clientY];
       t.hand = {id: e.pointerId, touch, at, start: at, grip: spot(e), v: [0, 0], last: at, up: false, trail: [[e.timeStamp, ...at]], timer: touch ? setTimeout(lift, 230) : 0}; t.press.to = 1; wake();
     });
     // a finger that rests on a card a moment has picked it up, and may then go any way; one that moves up or down at once scrolls the page
@@ -119,7 +123,7 @@
       if (n.up && !lost) { const a = n.trail[0], dt = Math.max(16, e.timeStamp - a[0]) / 1000; t.x.speed = clamp((n.at[0] - a[1]) / dt, -1800, 1800); t.y.speed = clamp((n.at[1] - a[2]) / dt, -1800, 1800); } wake();
     };
     el.addEventListener('pointerup', e => up(e)); el.addEventListener('pointercancel', e => up(e, true));
-    el.addEventListener('click', e => { if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); if (t.ate) { t.ate = false; return; } openSheet(t.i, t); });
+    el.addEventListener('click', e => { if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); if (t.ate) { t.ate = false; return; } openSheet('card', t.i); });
   }
   let loose = false;                                       // one is held, or on its way home
   function cards(dt) {
@@ -138,60 +142,118 @@
     if (any !== loose) { loose = any; hero.style.zIndex = any ? 20 : ''; if (sky) sky.hold(any); } return busy;
   }
 
-  // ── a card opened in place ──
-  // One spring, M. At 0 the panel is what was pressed; at 1 it is the whole box, and a card from the landing lies exactly where
-  // it lives on the app's screen, which then takes its place. Both ends are read afresh every frame, so it can turn back at any
-  // moment. It is one full layer with one clip: no box changes its size while it grows.
-  const sheet = $('.sheet'), box = $('.box'), win = $('.win'), inside = $('.box .body'), fly = $('.fly'), dim = $('.sheet > .dim'), M = new Spring(19, .96), warmed = new Set(); let cur = null, B = null, home = null, busy = false;
+  // ── something opened in place ──
+  // What is pressed makes the journey itself: a card from the landing to where it lives on the app's screen, an alert to the top
+  // of the phone, where a phone shows it. Under it the panel grows from its shape to the whole box, on one spring, M: at 0 the
+  // picture is the page as it was, at 1 the whole box. Both ends are read afresh every frame, so it can turn back at any moment.
+  // The panel is one full layer with one clip: no box changes its size while it grows.
+  const alerts = $$('.alert'), turned = u => ease(clamp(u / .5)), twin = (el, as) => { const c = el.cloneNode(true); c.style.cssText = ''; c.tabIndex = -1; c.className = 'alert ' + as; return c; };
+  // where an alert's three lines are in it, and its words alone, each line free to be moved
+  const linesOf = root => { const R = root.getBoundingClientRect(), q = R.width / root.offsetWidth, aw = $('.aw', root); return {col: aw.getBoundingClientRect().width / q, kids: [...aw.children].map(e => { const r = e.getBoundingClientRect(); return {x: (r.left - R.left) / q, y: (r.top - R.top) / q, f: parseFloat(getComputedStyle(e).fontSize)}; })}; };
+  const words = (el, as, at) => { const c = twin(el, as); $('.ai', c).remove(); c.style.cssText = 'display:block;padding:0;width:0'; c.lines = [...$('.aw', c).children]; for (const l of c.lines) l.style.cssText = `position:absolute;left:0;top:0;margin:0;width:${at.col}px;transform-origin:0 0`; return c; };
+  // an alert as a phone arranges it; on a phone that's what it is already
+  const ruler = document.createElement('div'); ruler.className = 'ruler'; document.body.append(ruler); let told = null;
+  function tellAs(el) {
+    const c = getComputedStyle(el); if (parseFloat(c.width) <= 440) return {w: parseFloat(c.width), h: parseFloat(c.height), rad: parseFloat(c.borderTopLeftRadius), pad: parseFloat(c.paddingLeft), ic: $('.ai', el).offsetWidth, lines: linesOf(el), other: false};
+    ruler.replaceChildren(twin(el, 'told')); const h = Math.ceil(ruler.firstChild.getBoundingClientRect().height), lines = linesOf(ruler.firstChild); ruler.replaceChildren(); return {w: 382, h, rad: 24, pad: 13, ic: 36, lines, other: true};
+  }
+  const DECKS = {
+    card: T.map((t, i) => ({key: 's' + i, el: t.el, near: .95, on: () => t.on, size: () => [t.w * FINE, t.H * FINE], place: () => ({x: 206, y: t.top + t.h / 2, w: 372}), low: t.top + t.h, back: () => pose(t),
+      at() { const o = t.bob.getBoundingClientRect(), g = t.slot.classList.contains('free') ? 1 : gone(t).s, q = stand(t), s = q.s * g; return {...q, x: o.left + q.x * g, y: o.top + painted() + q.y * g, w: t.w * s, h: t.H * s, rad: t.w * s * .07, o: 1}; },
+      copy() { const i = document.createElement('i'); fly.style.setProperty('--ry', (7.2 * 372 / t.h).toFixed(2) + '%'); return [i, $('img', t.el).cloneNode()]; }})),
+    // an alert is wide on a computer, and a phone shows it narrower and taller: its white and its mark make the journey as one,
+    // and its words settle into the phone's arrangement on the way
+    alert: alerts.map((el, i) => ({key: 'a' + i, el, near: .97, stays: true, on: () => true, size: () => { const c = getComputedStyle(el); return [parseFloat(c.width), parseFloat(c.height)]; }, place: () => ({x: 206, y: 50 + 194 * told.h / told.w, w: 388}), low: 460, back() {}, show: () => window.__land.scenes.tell(i, true),
+      at() { const r = el.getBoundingClientRect(); return {x: r.left + r.width / 2, y: r.top + painted() + r.height / 2, w: r.width, h: r.height, rx: 0, ry: 0, rz: 0, rad: parseFloat(getComputedStyle(el).borderTopLeftRadius) * r.width / el.offsetWidth, o: +el.parentElement.style.getPropertyValue('--o') || 1}; },
+      copy() {
+        const skin = document.createElement('div'), clip = document.createElement('div'), mark = $('.ai', el).cloneNode(true), c = getComputedStyle(el), ic = $('.ai', el).offsetWidth, own = linesOf(el), a = words(el, 'bare', own), b = told.other ? words(el, 'bare told', told.lines) : null;
+        skin.className = 'skin'; skin.style.backgroundColor = c.backgroundColor; requestAnimationFrame(() => { skin.style.backgroundColor = ''; }); clip.className = 'clip'; clip.append(a, ...(b ? [b] : []));
+        mark.style.cssText = `position:absolute;left:0;top:0;transform-origin:0 0;width:${ic}px`; this.parts = {skin, a, b, mark, ic, own, pad: [parseFloat(c.paddingLeft), parseFloat(c.paddingTop)]}; return [skin, clip, mark];
+      },
+      draw(u, g, f) {
+        if (u < .004) { u = 0; g = {w: f.w, h: f.h}; }      // all but home: its insides are drawn just as they rest, and only the whole still moves
+        const {skin, a, b, mark, pad, ic, own} = this.parts, e = turned(u), S = lerp(f.w / F[0], home.w / told.w, u), kA = g.w / F[0], kB = g.w / told.w, rad = lerp(f.rad, told.rad * home.w / told.w, u), k = lerp(ic * kA, told.ic * kB, e) / ic;
+        Object.assign(skin.style, {width: g.w / S + 'px', height: g.h / S + 'px', transform: `scale(${S})`, borderRadius: rad / S + 'px'});
+        // every line is in one place and of one size in both arrangements: the words they share lie exactly on each other, and only those that wrap dissolve
+        own.kids.forEach((o, i) => { const t = told.lines.kids[i], x = lerp(o.x * kA, t.x * kB, e), y = lerp(o.y * kA, t.y * kB, e), size = lerp(o.f * kA, t.f * kB, e); for (const [set, f] of [[a, o.f], [b, t.f]]) if (set) set.lines[i].style.transform = `translate(${x}px,${y}px) scale(${size / f})`; });
+        if (b) { a.style.opacity = 1 - clamp((u - .25) / .13); b.style.opacity = clamp((u - .18) / .13); }
+        mark.style.transform = `translate(${lerp(pad[0] * kA, told.pad * kB, e)}px,${lerp(pad[1] * kA, told.pad * kB, e)}px) scale(${k})`;
+      }})),
+  };
+  const sheet = $('.sheet'), box = $('.box'), win = $('.win'), inside = $('.box .body'), fly = $('.fly'), dim = $('.sheet > .dim'), shut = $('.x', box), steps_ = $('.step', box), M = new Spring(19, .96), warmed = new Set(); let cur = null, B = null, home = null, said = null, F = [1, 1], busy = false;
   const quiet = on => { [$('main'), $('.top'), keep].forEach(e => { e.inert = on; }); setTimeout(() => document.dispatchEvent(new Event('land:quiet')), on ? 0 : 500); };      // and what plays by itself waits
-  function warm(i) { if (warmed.has(i)) return; warmed.add(i); const m = new Image(), s = $('img', $('#s' + i).content); m.sizes = s.getAttribute('sizes'); m.srcset = s.getAttribute('srcset'); m.src = s.getAttribute('src'); if (m.decode) m.decode().catch(() => {}); }
-  function fill(i) {
-    inside.replaceChildren($('#s' + i).content.cloneNode(true)); box.setAttribute('aria-label', $('h2', inside).textContent); const ph = $('.ph', inside), t = T[i]; B = box.getBoundingClientRect(); ph.style.removeProperty('--w');
-    if (TALL.matches) { const top = ph.getBoundingClientRect().top - B.top, w = (B.height - top - 22) / ((t.top + t.h) * .934 / 412 + .033); ph.style.setProperty('--w', clamp(w, 170, Math.min(sheet.clientWidth * .74, 330)) + 'px'); }
-    const r = $('.sc', inside).getBoundingClientRect(), k = r.width / 412; ph.style.transformOrigin = `${r.left + 206 * k - ph.getBoundingClientRect().left}px ${r.top + (t.top + t.h / 2) * k - ph.getBoundingClientRect().top}px`; home = {x: r.left + 206 * k, y: r.top + (t.top + t.h / 2) * k, w: 372 * k};
+  function warm(key) { if (warmed.has(key)) return; warmed.add(key); const m = new Image(), s = $('img', $('#' + key).content); m.sizes = s.getAttribute('sizes'); m.srcset = s.getAttribute('srcset'); m.src = s.getAttribute('src'); if (m.decode) m.decode().catch(() => {}); }
+  const standIn = on => { const b = $('.banner', inside); if (b) b.style.visibility = on ? '' : 'hidden'; };      // one alert is seen at a time: the one that flew, or, once stepped to, the one on the phone
+  const flyOff = () => { fly.style.visibility = 'hidden'; standIn(true); };
+  function copy(it) { F = it.size(); fly.replaceChildren(...it.copy()); fly.style.width = F[0] + 'px'; fly.style.height = ''; fly.style.visibility = 'visible'; standIn(false); }
+  function fill(it) {
+    inside.replaceChildren($('#' + it.key).content.cloneNode(true)); box.setAttribute('aria-label', $('h2', inside).textContent); const ph = $('.ph', inside); if (it.stays) told = tellAs(it.el); const at = it.place(); B = box.getBoundingClientRect(); ph.style.removeProperty('--w');
+    if (TALL.matches) { const top = ph.getBoundingClientRect().top - B.top, w = (B.height - top - 22) / (it.low * .934 / 412 + .033); ph.style.setProperty('--w', clamp(w, 170, Math.min(sheet.clientWidth * .74, 330 + Math.max(0, sheet.clientWidth - 500) * .35)) + 'px'); }
+    const tx = $('.tx', inside), t = tx.getBoundingClientRect(), g = document.createRange(); let end = 0; for (const e of $$('h2 span, p', tx)) { g.selectNodeContents(e.firstChild); for (const q of g.getClientRects()) end = Math.max(end, q.right); } said = {x: t.left - B.left, y: t.top - B.top, w: end - t.left, h: t.height};
+    const r = $('.sc', inside).getBoundingClientRect(), k = r.width / 412, p = ph.getBoundingClientRect(); ph.style.transformOrigin = `${r.left + at.x * k - p.left}px ${r.top + at.y * k - p.top}px`; home = {x: r.left + at.x * k, y: r.top + at.y * k, w: at.w * k}; home.aside = home.x - p.left; home.up = home.y - p.top; if (cur) cur.clear = 0;
+    if (it.stays) { const K = home.w / told.w, b = twin(it.el, told.other ? 'told' : ''), under = document.createElement('i'); b.classList.add('banner'); b.inert = true; b.style.cssText = `left:${(at.x - at.w / 2) * k}px;top:${at.y * k - told.h * K / 2}px;width:${told.w}px;height:${told.h}px;transform:scale(${K})`; under.className = 'under'; under.style.height = at.y * k + told.h * K / 2 + 30 * k + 'px'; $('.sc', inside).append(under, b); }      // the app's screens have no alert on them: it stays there itself
   }
-  // the card that flies is a copy of the one that was pressed, its shadow on a layer of its own
-  function copy(t) { fly.style.visibility = t ? 'visible' : 'hidden'; if (!t) return; const i = document.createElement('i'); fly.replaceChildren(i, $('img', t.el).cloneNode()); fly.style.setProperty('--ry', (7.2 * 372 / t.h).toFixed(2) + '%'); fly.style.width = t.w * FINE + 'px'; }
-  function openSheet(i, from) {
-    dealt(); warm(i); cur = {i, t: from.el ? from : null, el: from.el || from}; sheet.hidden = false; fill(i); copy(cur.t); quiet(true); $('h2', inside).focus({preventScroll: true}); T.forEach(t => { t.over = null; }); if (sky) sky.hold(true);
-    M.to = 1; if (still.matches) M.rest(1); drawSheet(); cur.el.style.visibility = 'hidden'; wake();
+  function openSheet(deck, i) {
+    const it = DECKS[deck][i]; if (cur || !it) return; dealt(); warm(it.key); cur = {deck, i, it}; sheet.hidden = false; fill(it); copy(it); quiet(true); $('h2', inside).focus({preventScroll: true}); T.forEach(t => { t.over = null; }); if (sky) sky.hold(true);
+    M.rest(0); M.to = 1; if (still.matches) M.rest(1); drawSheet(); it.el.style.visibility = 'hidden'; wake();
   }
-  function closeSheet() { if (!cur || !M.to) return; if (cur.t && !cur.t.on) { cur.t = null; } copy(cur.t); M.to = 0; if (still.matches) M.rest(0); quiet(false); if (sky) sky.hold(true); wake(); }
-  function source() {                                      // where what was pressed is now, wherever the page has gone
-    const t = cur.t; if (!t) { const r = cur.el.getBoundingClientRect(); return {x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, h: r.height, rx: 0, ry: 0, rz: 0, rad: Math.min(32, r.height / 2)}; }
-    const o = t.bob.getBoundingClientRect(), g = t.slot.classList.contains('free') ? 1 : gone(t).s, q = stand(t), p = {...q, x: q.x * g, y: q.y * g, s: q.s * g}; return {...p, x: o.left + p.x, y: o.top + p.y, w: t.w * p.s, h: t.H * p.s, rad: t.w * p.s * .07};
+  function closeSheet() { if (!cur || !M.to) return; copy(cur.it); M.to = 0; if (still.matches) M.rest(0); quiet(false); if (sky) sky.hold(true); wake(); }
+  // where everything is at u: what flies (x, y, w), the panel (L, R, Y, Z), the words (left, top, k), the phone's size (grown)
+  function way(it, f, u) {
+    const tall = TALL.matches, x = lerp(f.x, home.x, u), y = lerp(f.y, home.y, u), w = lerp(f.w, home.w, u), q = ease(clamp(u)), h = w * (it.stays ? lerp(f.h / f.w, told.h / told.w, turned(u)) : f.h / f.w), fw = w * it.near, fh = h * (it.near - .02);
+    const L = lerp(x - fw / 2, B.left, q), R = lerp(x + fw / 2, B.right, q), Y = lerp(y - fh / 2, B.top, q), Z = lerp(y + fh / 2, B.bottom, q), k = (R - L) / B.width, left = L + said.x * k, top = tall ? Y + said.y * k : (Y + Z) / 2 + (said.y - B.height / 2) * k;
+    return {x, y, w, h, L, R, Y, Z, k, left, top, grown: it.stays ? lerp(1, w / home.w, .35) : w / home.w};
   }
+  // the moment the phone is out of the words' way: they come in then, never from under it
+  function clearOf(it, f) { for (let u = .45; u < .9; u += .02) { const g = way(it, f, u); if (TALL.matches ? g.top + said.h * g.k < g.y - home.up * g.grown - 4 : g.left + said.w * g.k < g.x - home.aside * g.grown - 8) return u; } return .9; }
   function drawSheet() {
-    const u = M.at, c = clamp(u), f = source(), t = cur.t, tall = TALL.matches, fw = f.w * (t ? .95 : 1), fh = f.h * (t ? .93 : 1), L = lerp(f.x - fw / 2, B.left, u), R = lerp(f.x + fw / 2, B.right, u), Y = lerp(f.y - fh / 2, B.top, u), Z = lerp(f.y + fh / 2, B.bottom, u), rad = lerp(f.rad, tall ? 32 : 40, c), flat = tall ? rad * (1 - c) : rad;
+    const {it} = cur, u = M.at, c = clamp(u), f = it.at(), tall = TALL.matches, there = it.stays && u > .9985 ? 1 : u, g = way(it, f, there), {x, y, w, h, L, R, Y, Z, k, left, top, grown} = g;
+    // the panel hugs what flies, wherever that is, and grows out from under it
+    const rad = lerp(f.rad, tall ? 32 : 40, c), flat = tall ? rad * (1 - c) : rad;
     win.style.clipPath = `inset(${Y.toFixed(2)}px ${(sheet.clientWidth - R).toFixed(2)}px ${(sheet.clientHeight - Z).toFixed(2)}px ${L.toFixed(2)}px round ${rad.toFixed(1)}px ${rad.toFixed(1)}px ${flat.toFixed(1)}px ${flat.toFixed(1)}px)`;
-    win.style.opacity = clamp(u / .16); dim.style.opacity = c;
-    const v = clamp((u - .45) / .45), words = $('.tx', inside), ph = $('.ph', inside); words.style.opacity = v; words.style.transform = v < 1 ? `translateY(${(1 - v) * 22}px)` : ''; ph.style.opacity = clamp((u - .12) / .5);
-    if (t) {                                               // the phone is fast to the card in it: it grows round the card, wherever that is, and the two are never seen apart
-      const x = lerp(f.x, home.x, u), y = lerp(f.y, home.y, u), w = lerp(f.w, home.w, u), turn = `perspective(1100px) rotateZ(${f.rz * (1 - u)}rad) rotateX(${f.rx * (1 - u)}rad) rotateY(${f.ry * (1 - u)}rad)`;
-      fly.style.transform = `translate3d(${x - t.w * FINE / 2}px,${y - t.H * FINE / 2}px,0) ${turn} scale(${w / t.w / FINE})`; fly.firstChild.style.opacity = 1 - c; ph.style.transform = u === 1 ? '' : `translate3d(${x - home.x}px,${y - home.y}px,0) ${turn} scale(${w / home.w})`;
-    } else ph.style.transform = u === 1 ? '' : `translateY(${(1 - u) * 60}px)`;
-    if (M.to === 1 && u === 1) { const m = $('.sc img', inside); if (m.complete && m.naturalWidth) fly.style.visibility = 'hidden'; if (sky) sky.hold(false); }
-    if (M.to === 0 && u === 0) { const {el} = cur; cur = null; el.style.visibility = ''; if (t) pose(t); sheet.hidden = true; inside.replaceChildren(); if (sky) sky.hold(false); if (document.activeElement === document.body) { el.focus({preventScroll: true}); if (t && !el.matches(':focus-visible')) t.over = null; } }
+    win.style.opacity = clamp(u / .06); dim.style.opacity = c;
+    const v = clamp((u - .45) / .45), words = $('.tx', inside), ph = $('.ph', inside); ph.style.opacity = clamp((u - .12) / .5); if (u < .45) cur.clear = 0; else if (!cur.clear) cur.clear = clearOf(it, f);
+    // what is on the panel keeps to its edges while it grows: nothing is ever cut by one
+    words.style.opacity = u < .45 ? 0 : clamp((u - cur.clear) / Math.min(.35, .985 - cur.clear)); words.style.transform = u === 1 ? '' : `translate(${(left - B.left - said.x).toFixed(1)}px,${(top - B.top - said.y).toFixed(1)}px) scale(${k.toFixed(4)})`;
+    for (const [e, dx, dy] of [[shut, R - B.right, Y - B.top], [steps_, L - B.left, tall ? Y - B.top : Z - B.bottom]]) { e.style.opacity = v; e.style.transform = u === 1 ? '' : `translate(${dx.toFixed(1)}px,${dy.toFixed(1)}px)`; }
+    // the phone is fast to what flies: it comes in round it, wherever that is, and the two are never seen apart
+    const turn = f.rx || f.ry || f.rz ? `perspective(1100px) rotateZ(${f.rz * (1 - u)}rad) rotateX(${f.rx * (1 - u)}rad) rotateY(${f.ry * (1 - u)}rad)` : '';
+    fly.style.opacity = lerp(f.o, 1, clamp(u * 5));
+    if (it.stays) { const D = devicePixelRatio || 1, on = v => Math.round(v * D) / D; fly.style.transform = `translate3d(${on(x - w / 2)}px,${on(y - h / 2)}px,0)`; fly.style.width = w + 'px'; fly.style.height = h + 'px'; if (fly.firstChild) it.draw(there, g, f); }
+    else { fly.style.transform = `translate3d(${x - F[0] / 2}px,${y - F[1] / 2}px,0) ${turn} scale(${w / F[0]})`; if (fly.firstChild) fly.firstChild.style.opacity = 1 - c; }
+    ph.style.transform = u === 1 ? '' : `translate3d(${x - home.x}px,${y - home.y}px,0) ${turn} scale(${grown})`;
+    if (M.to === 1 && u === 1) { const m = $('.sc img', inside); if (!it.stays && m.complete && m.naturalWidth) flyOff(); if (sky) sky.hold(false); }
+    if (M.to === 0 && u === 0) { cur = null; it.el.style.visibility = ''; it.back(); sheet.hidden = true; inside.replaceChildren(); fly.replaceChildren(); if (sky) sky.hold(false); if (document.activeElement === document.body) { it.el.focus({preventScroll: true}); if (!it.el.matches(':focus-visible')) T.forEach(t => { t.over = null; }); } }
   }
   function step(by) {
-    if (!cur || !M.to || busy) return; busy = true; const to = (cur.i + by + T.length) % T.length; warm(to); M.rest(1); drawSheet(); fly.style.visibility = 'hidden';
+    if (!cur || !M.to || busy) return; busy = true; const deck = DECKS[cur.deck]; let to = cur.i; do to = (to + by + deck.length) % deck.length; while (!deck[to].on()); warm(deck[to].key); M.rest(1); drawSheet(); flyOff();
     inside.animate([{transform: 'none', opacity: 1}, {transform: `translateX(${-by * 34}px)`, opacity: 0}], {duration: still.matches ? 1 : 130, easing: 'cubic-bezier(.4,0,1,1)', fill: 'forwards'}).finished.then(a => {
-      a.cancel(); if (cur) { cur.el.style.visibility = ''; const t = T[to]; if (cur.t) cur.t.el.style.visibility = 'visible'; cur = {i: to, t: t.on ? t : null, el: t.on ? t.el : cur.el}; cur.el.style.visibility = 'hidden'; fill(to); drawSheet(); fly.style.visibility = 'hidden'; inside.animate([{transform: `translateX(${by * 54}px)`, opacity: 0}, {transform: 'none', opacity: 1}], {duration: still.matches ? 1 : 340, easing: 'cubic-bezier(.15,.9,.25,1)'}); $('h2', inside).focus({preventScroll: true}); } busy = false;
+      a.cancel(); if (cur) { const it = deck[to]; cur.it.el.style.visibility = ''; cur.it.back(); cur = {deck: cur.deck, i: to, it}; if (it.show) it.show(); it.el.style.visibility = 'hidden'; fly.replaceChildren(); fill(it); drawSheet(); flyOff(); inside.animate([{transform: `translateX(${by * 54}px)`, opacity: 0}, {transform: 'none', opacity: 1}], {duration: still.matches ? 1 : 340, easing: 'cubic-bezier(.15,.9,.25,1)'}); $('h2', inside).focus({preventScroll: true}); } busy = false;
     });
   }
-  $('.x', box).onclick = closeSheet; dim.onclick = closeSheet; $$('[data-step]', box).forEach(b => { b.onclick = () => step(+b.dataset.step); });
+  $('.x', box).onclick = closeSheet; dim.onclick = closeSheet; $$('[data-step]', box).forEach(b => { b.onclick = () => step(+b.dataset.step); }); alerts.forEach((b, i) => { b.addEventListener('pointerdown', () => warm('a' + i)); b.onclick = () => openSheet('alert', i); });
 
   // ── the way to get it: an Android phone goes to Semwise's own site, where ?get starts the download; anything else is shown a code ──
-  const pass = $('.pass'), card = $('.pass .card'), behind = $('.pass .back'), G = new Spring(15, .94); let pressed = null, size = [0, 0];
-  const SAY = kind === 'ios' ? ['Semwise is an Android app', 'It doesn’t run on an iPhone. A friend with an Android phone can scan this to get it.'] : ['Scan it with your phone', 'Your camera opens Semwise’s page, and you get it from there. It’s an Android app.'];
-  $('h2', pass).textContent = SAY[0]; $('p', pass).textContent = SAY[1];
-  if (kind !== 'android') $$('[data-get]').forEach(b => b.addEventListener('click', e => { if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); pressed = b; pass.hidden = false; size = [behind.offsetWidth, behind.offsetHeight]; void pass.offsetWidth; pass.classList.add('open'); quiet(true); if (sky) sky.hold(true); G.to = 1; if (still.matches) G.rest(1); drawPass(); $('h2', pass).focus({preventScroll: true}); wake(); }));
+  // The button and the panel are made of the same three pieces: the app's icon, its name, and a blue pill. Each goes from its
+  // place in the one to its place in the other, and the panel grows round them: at 0 it is the button.
+  const pass = $('.pass'), card = $('.pass .card'), behind = $('.pass .back'), pill = $('.p-go i'), G = new Spring(15, .94), PIECES = ['.g-ic', '.g-w', '.p-go'], out = $('.p-x', pass); let pressed = null, size = [0, 0], ends = [], extras = [];
+  const SAY = kind === 'ios' ? ['Semwise is an Android app', 'It doesn’t run on an iPhone. A friend with an Android phone can scan this to get it.'] : ['Scan it with your phone', 'Your camera opens Semwise’s page, and you get it from there.'];
+  $('h2', pass).textContent = SAY[0]; $('p', pass).textContent = SAY[1]; const mids = r => [r.left + r.width / 2, r.top + r.height / 2, r.width, r.height];
+  function measurePass() { for (const q of PIECES) $(q, pass).style.transform = ''; pill.style.cssText = ''; size = [behind.offsetWidth, behind.offsetHeight]; const b = mids(behind.getBoundingClientRect()); ends = PIECES.map(q => { const m = mids($(q, pass).getBoundingClientRect()); return [m[0] - b[0], m[1] - b[1], m[2], m[3]]; }); extras = [['.qr', .56], ['h2', .66], ['p', .66], ['.p-x', .6]].map(([q, from]) => { const e = $(q, pass); e.style.transform = ''; const m = mids(e.getBoundingClientRect()); return [e, m[0] - b[0], m[1] - b[1], from]; }); }
+  if (kind !== 'android') $$('[data-get]').forEach(b => b.addEventListener('click', e => { if (e.metaKey || e.ctrlKey || e.shiftKey || pressed) return; e.preventDefault(); pressed = b; pass.hidden = false; card.style.cssText = 'left:0;top:0;width:100%;height:100%'; measurePass(); void pass.offsetWidth; pass.classList.add('open'); quiet(true); if (sky) sky.hold(true); G.rest(0); G.to = 1; if (still.matches) G.rest(1); drawPass(); b.style.visibility = 'hidden'; $('h2', pass).focus({preventScroll: true}); wake(); }));
   function closePass() { if (!pressed || !G.to) return; G.to = 0; if (still.matches) G.rest(0); pass.classList.remove('open'); quiet(false); wake(); }
   function drawPass() {
-    const g = G.at, r = pressed.getBoundingClientRect(), w = Math.max(40, lerp(r.width, size[0], g)), h = Math.max(40, lerp(r.height, size[1], g)), x = lerp(r.left + r.width / 2, pass.clientWidth / 2, g), y = lerp(r.top + r.height / 2, innerHeight / 2, g);
-    card.style.cssText = `left:${x - w / 2}px;top:${y - h / 2}px;width:${w}px;height:${h}px;border-radius:${lerp(r.height / 2, 36, clamp(g))}px;opacity:${clamp(g / .12)}`; behind.style.opacity = clamp((g - .35) / .45);
-    if (!G.to && g === 0) { pass.hidden = true; if (sky) sky.hold(false); pressed.focus({preventScroll: true}); pressed = null; }
+    const g = G.at, c = clamp(g), off = pressed.closest('.keep') ? 0 : painted(), here = e => { const m = mids(e.getBoundingClientRect()); m[1] += off; return m; }, r = here(pressed), mid = [pass.clientWidth / 2, pass.clientHeight / 2], now = [lerp(r[0], mid[0], g), lerp(r[1], mid[1], g)], w = Math.max(40, lerp(r[2], size[0], g)), h = Math.max(40, lerp(r[3], size[1], g));
+    card.style.cssText = `left:${now[0] - w / 2}px;top:${now[1] - h / 2}px;width:${w}px;height:${h}px;border-radius:${lerp(parseFloat(getComputedStyle(pressed).borderTopLeftRadius), 36, c)}px`;
+    [$('.g-ic', pressed), $('.g-w', pressed), $('.g-go', pressed)].forEach((from, i) => {
+      const a = here(from), z = ends[i], to = $(PIECES[i], pass), k = i === 2 ? 1 : lerp(a[3] / z[3], 1, g), left = i === 1 ? lerp(a[0] - a[2] / 2, mid[0] + z[0] - z[2] / 2, g) + z[2] * k / 2 : lerp(a[0], mid[0] + z[0], g);      // the name keeps its left edge
+      to.style.transform = g === 1 ? '' : `translate(${left - now[0] - z[0]}px,${lerp(a[1], mid[1] + z[1], g) - now[1] - z[1]}px) scale(${k})`; if (i === 2) { pill.style.width = lerp(a[2], z[2], g) + 'px'; pill.style.height = lerp(a[3], z[3], g) + 'px'; $('.p-get', to).style.fontSize = getComputedStyle(from).fontSize; }
+    });
+    $('.p-get', pass).style.opacity = 1 - clamp((g - .5) / .22); $('.p-open', pass).style.opacity = clamp((g - .6) / .28); $('.p-open', pass).style.transform = g === 1 ? '' : `scale(${clamp(parseFloat(pill.style.width) / ends[2][2])})`; const kx = w / size[0], ky = h / size[1], k = Math.min(kx, ky);
+    extras.forEach(([e, x, y, from]) => { e.style.opacity = clamp((g - from) / (.98 - from)); e.style.transform = g === 1 ? '' : e === out ? `translate(${(w - size[0]) / 2}px,${(size[1] - h) / 2}px)` : `translate(${x * (kx - 1)}px,${y * (ky - 1)}px) scale(${k})`; });
+    if (!G.to && g === 0) { pass.hidden = true; if (sky) sky.hold(false); pressed.style.visibility = ''; pressed.focus({preventScroll: true}); pressed = null; }
   }
+  $('.p-x').onclick = closePass;
   $('.pass > .dim').onclick = closePass;
   addEventListener('keydown', e => { if (e.key === 'Escape') { closeSheet(); closePass(); } else if (cur && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) step(e.key === 'ArrowRight' ? 1 : -1); });
   for (const e of [sheet, pass]) for (const k of ['wheel', 'touchmove']) e.addEventListener(k, v => { if (v.cancelable && !v.ctrlKey && !(v.touches && v.touches.length > 1)) v.preventDefault(); }, {passive: false});
@@ -203,7 +265,7 @@
     raf = 0; const dt = Math.min(.05, last ? (ms - last) / 1000 : 0); last = ms; let more = cards(dt); leaving();
     // however the page is flung, the light goes from day to night in no less than a breath
     const h = clockOf(); hour = hour === null || still.matches ? h : hour + clamp((h - hour) * (1 - Math.exp(-dt * 7)), -dt * 7, dt * 7); if (Math.abs(h - hour) < .004) hour = h; light(hour); more = more || hour !== h;
-    if (cur) { M.step(dt); if (M.still(.0004)) M.rest(M.to); drawSheet(); more = more || (cur && (M.at !== M.to || (M.to === 1 && fly.style.visibility !== 'hidden'))); }
+    if (cur) { M.step(dt); if (M.still(.0001)) M.rest(M.to); drawSheet(); more = more || (cur && (M.at !== M.to || (M.to === 1 && !cur?.it.stays && fly.style.visibility !== 'hidden'))); }
     if (pressed) { G.step(dt); if (G.still(.0015)) G.rest(G.to); drawPass(); more = more || (pressed && G.at !== G.to); }
     if (more && !document.hidden) wake(); else last = 0;
   }
@@ -211,13 +273,13 @@
   const near = new Map(), large = [$('.get', mid), $('.end .get'), $('.story .ph')], seeing = new IntersectionObserver(es => { es.forEach(e => near.set(e.target, e.isIntersecting)); keep.classList.toggle('on', ![...near.values()].some(Boolean)); }, {rootMargin: '-10px 0px'}); large.forEach(b => seeing.observe(b));
   new IntersectionObserver(es => hero.classList.toggle('away', !es[0].isIntersecting)).observe(hero);
   addEventListener('scroll', wake, {passive: true}); document.addEventListener('visibilitychange', () => { last = 0; wake(); }); let wide = 0;
-  const again = () => { if (stage.clientWidth !== wide || !TALL.matches) { wide = stage.clientWidth; layout(); } if (cur) { fill(cur.i); drawSheet(); } wake(); };
-  addEventListener('resize', again); TALL.addEventListener('change', () => { wide = 0; again(); }); if (document.fonts) document.fonts.ready.then(() => { wide = 0; again(); });
+  const again = () => { if (stage.clientWidth !== wide || !TALL.matches) { wide = stage.clientWidth; layout(); } if (cur) { fill(cur.it); if (cur.it.stays && fly.style.visibility !== 'hidden') copy(cur.it); drawSheet(); } wake(); };
+  addEventListener('resize', () => { again(); if (pressed) { card.style.cssText = 'left:0;top:0;width:100%;height:100%'; measurePass(); drawPass(); } }); TALL.addEventListener('change', () => { wide = 0; again(); }); if (document.fonts) document.fonts.ready.then(() => { wide = 0; again(); });
 
   document.addEventListener('card:out', () => { if (sky) sky.hold(2); }); document.addEventListener('card:home', () => { if (sky) sky.hold(0); });      // the hand has all of the device
 
-  const Land = window.__land = {T, sky, M, openSheet, still, TALL, clamp, lerp, $, $$, D, wake, lite: () => root.classList.toggle('lite', !!sky && sky.step > 2), at(u) { M.rest(u); if (cur) drawSheet(); }, wide: wide_, get busy() { return !!(cur || pressed); }, get shown() { return cur ? cur.i : null; }, get dealing() { return dealing.length > 0; }, get pass() { return G.at; }, get hour() { return hour; }, get beat() { return sky && sky.beat; }};
+  const Land = window.__land = {T, sky, M, openSheet, still, TALL, clamp, lerp, $, $$, D, wake, lite: () => root.classList.toggle('lite', !!sky && sky.step > 2), at(u) { M.rest(u); if (cur) drawSheet(); }, passAt(u) { G.rest(u); if (pressed) drawPass(); }, G, wide: wide_, get busy() { return !!(cur || pressed); }, get shown() { return cur ? cur.i : null; }, get dealing() { return dealing.length > 0; }, get pass() { return G.at; }, get hour() { return hour; }, get beat() { return sky && sky.beat; }};
   wide = stage.clientWidth; layout(); const pics = T.filter(t => t.on).map(t => { const m = $('img', t.el); return m.decode ? m.decode().catch(() => {}) : 0; });
-  if (root.classList.contains('opening')) { T.forEach(t => { t.el.style.visibility = 'hidden'; }); Promise.race([Promise.all(pics), new Promise(r => setTimeout(r, 450))]).then(() => { T.forEach(t => { if (t.on && !(cur && cur.t === t)) t.el.style.visibility = 'visible'; }); open(); }); }
-  addEventListener('load', () => (window.requestIdleCallback || (f => setTimeout(f, 600)))(() => { if (!Sky.LITTLE && !(navigator.connection && navigator.connection.saveData)) T.forEach(t => t.on && warm(t.i)); }));
+  if (root.classList.contains('opening')) { T.forEach(t => { t.el.style.visibility = 'hidden'; }); Promise.race([Promise.all(pics), new Promise(r => setTimeout(r, 450))]).then(() => { T.forEach(t => { if (t.on && !(cur && cur.it.el === t.el)) t.el.style.visibility = 'visible'; }); open(); }); }
+  addEventListener('load', () => (window.requestIdleCallback || (f => setTimeout(f, 600)))(() => { if (!Sky.LITTLE && !(navigator.connection && navigator.connection.saveData)) T.forEach(t => t.on && warm('s' + t.i)); }));
 })();

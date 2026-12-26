@@ -21,13 +21,13 @@
     told = i; let y = 0;
     for (let age = 0; age < N; age++) {
       const k = (i - age + N) % N, li = rows[k], h = tall[k] * size(age), S = li.style; if (age > SEEN) { li.className = 'wait'; $('.alert', li).inert = true; continue; }
-      li.className = quiet ? 'set' : ''; S.setProperty('--y', -y.toFixed(1) + 'px'); S.setProperty('--s', size(age).toFixed(3)); const over = age === SEEN || y + h > space + h * .22; S.setProperty('--o', over ? 0 : [1, .96, .86, .66][age]); S.zIndex = N - age; $('.alert', li).inert = over; times[k].textContent = ago(stamps[i] - stamps[k]); y += h + gap();
+      li.className = quiet ? 'set' : ''; S.setProperty('--y', -Math.round(y) + 'px'); S.setProperty('--s', size(age).toFixed(3)); const over = age === SEEN || y + h > space + h * .22; S.setProperty('--o', over ? 0 : [1, .96, .86, .66][age]); S.zIndex = N - age; $('.alert', li).inert = over; times[k].textContent = ago(stamps[i] - stamps[k]); y += h + gap();
     }
     kinds.forEach(b => b.classList.toggle('on', +b.dataset.k === i));
   }
   // as high as four usual neighbours are, and always so: nothing under it moves. Where the four are long, the oldest goes sooner
-  const measure = () => { tall = rows.map(r => r.offsetHeight); const all = rows.map((_, i) => { let h = 0; for (let a = 0; a < SEEN; a++) h += tall[(i - a + N) % N] * size(a) + (a ? gap() : 0); return h; }).sort((a, b) => a - b); space = Math.ceil(all[Math.floor(N * .6)]); pile.style.height = space + 'px'; };
-  const telling = plays(news, 2600, () => tell((told + 1) % N)); $$('.alert').forEach(b => { b.onclick = () => L.openSheet(+b.dataset.i, b); });
+  const measure = () => { pile.style.width = ''; pile.style.width = Math.floor(pile.getBoundingClientRect().width / 2) * 2 + 'px'; for (const b of $$('.alert', pile)) { b.style.height = ''; b.style.height = Math.ceil(parseFloat(getComputedStyle(b).height)) + 'px'; } tall = rows.map(r => r.offsetHeight); const all = rows.map((_, i) => { let h = 0; for (let a = 0; a < SEEN; a++) h += tall[(i - a + N) % N] * size(a) + (a ? gap() : 0); return h; }).sort((a, b) => a - b); space = Math.ceil(all[Math.floor(N * .6)]); pile.style.height = space + 'px'; pile.style.left = pile.style.top = ''; const r = pile.getBoundingClientRect(), D = devicePixelRatio || 1, off = v => (Math.round(v * D) / D - v).toFixed(4) + 'px'; pile.style.left = off(r.left); pile.style.top = off(r.top + scrollY); };      // on whole points of the screen, so that an alert that comes home is the very picture that left
+  const telling = plays(news, 2600, () => tell((told + 1) % N));
   pile.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse') telling.rest(true); }); pile.addEventListener('pointerleave', () => telling.rest(false)); pile.addEventListener('focusin', e => telling.rest(e.target.matches(':focus-visible'))); pile.addEventListener('focusout', () => telling.rest(false));
 
   // ── half a mark: every answer is the app's own, looked up ──
