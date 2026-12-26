@@ -3,7 +3,9 @@
    - fade-in of each tile's image over its blurred placeholder (the tile already has its final shape)
    - the masonry wall (shortest-column placement, re-laid out only when the column count changes)
    - the game filter: text tabs with a sliding underline; tiles glide to their new places
-   - loops: a few at a time (the ones nearest the middle of the screen), sized to the tile, paused off screen
+   - loops: every loop on screen plays, from before it is scrolled into view until it has left, sized to the tile; its
+     file comes through the loop store (store.js), whole before it plays, so it can't run out of data (until then the
+     tile shows its still picture)
    - the viewer: opens from the tile, already sharp (the tile's own image first, the large one cross-fades in once
      decoded), swipe or arrow keys to move, swipe down / Esc / back button to close */
 (() => {
@@ -28,11 +30,14 @@
     if (im.complete && im.naturalWidth) done(true); else { im.addEventListener('load', done, {once: true}); im.addEventListener('error', done, {once: true}); }
   }
 
-  // ── loops: only a few play at once ──
+  // ── loops: what is on screen plays, and never stops there ──
   const loops = tiles.filter(t => t.dataset.v);
-  const ratio = new Map();
+  const near = new Set();                             // on screen, or within FETCH screens of it: its file is asked for
+  const FETCH = coarse ? .8 : 1.1, NEAR = .35, store = window.__store;      // NEAR: it plays, so it is moving when it is seen
   let soft = false; try { soft = localStorage.getItem('gfx') === 'soft'; } catch (e) {}
-  const MAX = soft ? 1 : coarse ? 2 : 4;              // without the GPU (a/hero.js) videos decode and draw on the CPU: one at a time
+  // How many may play: as many as there are, unless this device shows it can't (see watch). Without the GPU (a/hero.js)
+  // videos decode and draw on the CPU: one at a time.
+  let most = soft ? 1 : 99; try { most = Math.min(most, +sessionStorage.getItem('loopcap') || 99); } catch (e) {}
   // the format this device decodes in hardware (AV1 or HEVC): software decoding of several loops is what makes a phone lag
   let PREF = '', picked = false;
   const SRC = (b, t) => { const a = `<source src="${b}.webm${q(t)}" type='${AV1}'>`, h = `<source src="${b}.mp4${q(t)}" type='${HEVC}'>`; return PREF === 'hevc' ? h + a : a + h; };
@@ -45,7 +50,8 @@
     // (during a page transition too: the new page is shown live, so its loops simply play, one starting every 250 ms)
     Promise.all([Promise.race([probe, new Promise(r => setTimeout(r, 400))]), window.__introDone || 0]).then(() => { picked = true; schedule(); });
   })();
-  let viewing = false;                                // the viewer covers the page (not while it closes)
+  let viewing = false;                                // the viewer is open (not while it closes)
+  let covered = false, coverT = 0;                    // ...and its backdrop has closed over the page: only then do the page's loops rest
   // One file per loop on this device, wherever it shows: home's previews, the full pages and the viewer all ask for the
   // same file, so it is downloaded once and every later place plays it from the cache. Sized for the largest tile the
   // wall gives a loop on this screen (a third of the width on wider screens, nearly all of it on a phone); worked out
@@ -60,11 +66,12 @@
     const hit = o.find(([, ty]) => probeV.canPlayType(ty)); return hit ? new URL(hit[0] + q(t), location.href).href : null;
   };
   const loopFile = (t) => fileOf(t.dataset.v + '-g' + tierOf(t), t);
-  function attach(t) {
+  function attach(t, fed) {                            // fed: an address the store feeds as the file arrives
     const v = t.querySelector('video'); if (!v || v.dataset.ok) return v;
     v.dataset.ok = 1;
-    const b = t.dataset.v + '-g' + tierOf(t);
-    v.innerHTML = SRC(b, t); if (window.__media) window.__media(fileOf(b, t), 'on screen');
+    const u = loopFile(t), here = u && store.url(u) || fed;
+    if (fed) { v.dataset.fed = 1; delete t.dataset.resume; v.addEventListener('error', () => { delete v.dataset.ok; delete v.dataset.fed; v.removeAttribute('src'); store.want(u, 1, 'on screen').then(schedule); }, {once: true}); }
+    if (here) v.src = here; else v.innerHTML = SRC(t.dataset.v + '-g' + tierOf(t), t);     // (its address, where the store can't have it)
     // carried in from the other page mid-loop (a/vt.js): carry on from the frame the tile is showing
     if (t.dataset.resume) { const at = +t.dataset.resume; delete t.dataset.resume; v.addEventListener('loadedmetadata', () => { try { v.currentTime = at % (v.duration || 1e9); } catch (e) {} }, {once: true}); }
     // shown once playing, with a soft fade
@@ -73,122 +80,130 @@
     if (window.__plog) v.addEventListener('playing', () => window.__plog(`  loop plays: ${(t.dataset.v || '').split('/').pop()} at ${Math.round(performance.now() - ((performance.getEntriesByType('navigation')[0] || {}).activationStart || 0))} ms`), {once: true});
     v.load(); return v;
   }
-  let lastStart = -1e9, later = 0;
-  // The page being shown (its load, its arrival from another page, prepared or not, its return from the cache): the
-  // loops in view are simply playing, all of them, as the page appears (a page prepared unseen loads them first; they
-  // play the moment it is shown). Loops scrolled into view start one at a time.
+  let lastStart = -1e9, later = 0, gap = 90; const asked = new Set();
+  store.onmore = () => schedule();
+  // The page being shown (its load, its arrival from another page, prepared or not, its return from the
+  // cache): the loops in view are simply playing, all of them, as the page appears (a page prepared
+  // unseen loads them first; they play the moment it is shown). Scrolled towards, they start one after another.
   let burst = true;
   addEventListener('pageshow', () => { burst = true; schedule(); });
   document.addEventListener('prerenderingchange', () => { burst = true; schedule(); });
+  const off = t => { const r = t.getBoundingClientRect(); return Math.max(0, r.top - innerHeight, -r.bottom); };      // how far off screen, in pixels
   function schedule() {
     if (!loops.length || !picked) return;
-    const mid = innerHeight / 2;
-    const want = loops.filter(t => !t.hidden && (ratio.get(t) || 0) >= .25 && !reduce && (!document.hidden || document.prerendering) && !viewing)
-      .map(t => { const r = t.getBoundingClientRect(); return [Math.abs(r.top + r.height / 2 - mid), t]; })
-      .sort((a, b) => a[0] - b[0]).slice(0, MAX).map(x => x[1]);
-    for (const t of loops) { const v = t.querySelector('video'); if (v && !want.includes(t) && !v.paused && !v.dataset.keep) v.pause(); }
-    // as the page is shown, every loop in view at once; after that (scrolling) one every 250 ms, nearest the middle
-    // first (several video decoders waking at once on scroll made weaker machines stutter)
+    clearTimeout(later);
+    const vh = innerHeight, mid = vh / 2;
+    const want = reduce || covered || (document.hidden && !document.prerendering) ? [] : loops.filter(t => !t.hidden && near.has(t))
+      .map(t => {                                     // on screen first, nearest the middle; with a cap, one that plays keeps its place until it has left
+        const r = t.getBoundingClientRect(), v = t.querySelector('video'), on = r.bottom > 0 && r.top < vh;
+        return [(on ? 0 : 1e5) + Math.abs(r.top + r.height / 2 - mid) - (most < 99 && on && v && !v.paused ? 1e4 : 0), t];
+      }).sort((a, b) => a[0] - b[0]).slice(0, most).map(x => x[1]);
+    for (const t of loops) { const v = t.querySelector('video'); if (v && !v.paused && !v.dataset.keep && !want.includes(t)) v.pause(); }
+    let waiting = false; const order = new Map();
     for (const t of want) {
-      const v = t.querySelector('video'); if (!v || !v.paused) continue;
-      if (!burst && performance.now() - lastStart < 250) { clearTimeout(later); later = setTimeout(schedule, 260); break; }
-      lastStart = performance.now(); attach(t); v.play().catch(() => {});   // (prepared unseen: Chrome holds playback until the page is shown)
+      const v = t.querySelector('video'), u = loopFile(t); if (!v) continue;
+      const far = off(t) > vh * NEAR; if (far && !v.paused && !v.dataset.keep) v.pause();
+      const coming = u && !store.url(u) && !store.failed(u);
+      if (coming && v.dataset.fed) { order.set(u, far ? 4 : -3 + Math.min(.9, off(t) / vh)); if (!v.paused || !store.can(u, +t.dataset.d, v.currentTime)) continue; }   // being fed: before everything else
+      if (!v.paused) continue;
+      if (!v.dataset.ok) {
+        if (coming && !far && store.can(u, +t.dataset.d)) { order.set(u, -3); attach(t, store.feed(u)); }
+        else if (far && !coming) continue;
+        else if (coming) {
+          order.set(u, (+t.dataset.mb || 1) / 3 + off(t) / vh * 3);       // what it needs to start (a third of its MB) and how far off it is: the most tiles move the soonest
+          continue;
+        }
+        else attach(t);
+      }
+      if (far) continue;
+      if (!burst && performance.now() - lastStart < gap) { waiting = true; continue; }     // decoders waking all at once on scroll make weaker machines stutter
+      lastStart = performance.now(); v.play().catch(() => {});   // (prepared unseen: Chrome holds playback until the page is shown)
     }
-    if (want.length && !document.prerendering) burst = false;
+    for (const [u, k] of order) { const p = store.want(u, k, 'on screen'); if (!asked.has(u)) { asked.add(u); p.then(schedule); } }
+    store.order(order);
+    if (waiting) later = setTimeout(schedule, gap + 5); else gap = 90;
+    if (!waiting && want.length && !order.size && !document.prerendering) burst = false;
   }
+  // A device that can't play them all shows it in frames it had to leave out: three bad seconds in a row, and one fewer
+  // plays from then on (for this visit).
+  let bad = 0; const seen = new WeakMap();
+  if (loops.length > 1 && 'getVideoPlaybackQuality' in HTMLVideoElement.prototype) setInterval(() => {
+    if (document.hidden || document.prerendering || viewing || (window.__busy && window.__busy())) { bad = 0; return; }
+    let all = 0, lost = 0, n = 0;
+    for (const t of loops) {
+      const v = t.querySelector('video'); if (!v || v.paused) continue;
+      const r = t.getBoundingClientRect(), q = v.getVideoPlaybackQuality(), o = seen.get(v); seen.set(v, [q.totalVideoFrames, q.droppedVideoFrames]);
+      if (r.bottom < 0 || r.top > innerHeight) continue;
+      n++; if (o) { all += q.totalVideoFrames - o[0]; lost += q.droppedVideoFrames - o[1]; }
+    }
+    bad = n > 1 && all > 20 && lost / all > .3 ? bad + 1 : 0;
+    if (bad >= 3) { bad = 0; most = Math.max(1, Math.min(most, n) - 1); try { sessionStorage.setItem('loopcap', most); } catch (e) {} schedule(); }
+  }, 1000);
   if (loops.length && 'IntersectionObserver' in window) {
-    const io = new IntersectionObserver(es => { es.forEach(e => ratio.set(e.target, e.intersectionRatio)); schedule(); }, {threshold: [0, .25, .5, .75]});
+    const io = new IntersectionObserver(es => { es.forEach(e => e.isIntersecting ? near.add(e.target) : near.delete(e.target)); schedule(); }, {rootMargin: `${FETCH * 100}% 0px`});
     loops.forEach(t => io.observe(t));
-    let raf = 0; addEventListener('scroll', () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; schedule(); }); }, {passive: true});
-    document.addEventListener('visibilitychange', schedule);
+    document.addEventListener('visibilitychange', () => { burst = true; schedule(); });
     // prepared unseen (prerendered for the next click): no frames are drawn, so no intersections are reported; the
     // loops in view are found from the layout, and loaded before the page is shown
     if (document.prerendering) addEventListener('load', () => {
-      for (const t of loops) { const r = t.getBoundingClientRect(), vis = Math.max(0, Math.min(r.bottom, innerHeight) - Math.max(r.top, 0)); ratio.set(t, r.height ? vis / r.height : 0); }
+      for (const t of loops) { const r = t.getBoundingClientRect(); if (r.height && r.bottom > 0 && r.top < innerHeight) near.add(t); }
       schedule();
     });
   }
 
   // ── loading ahead, while the visitor reads ──
   // When the page is idle (shown, its own loading done, its loops in view playing, no transition, no viewer, and 1.5 s
-  // without a scroll, press, key or link hover), the loops the visitor will reach next are fetched, nearest first, one
-  // at a time, at the lowest priority, into the cache; their tiles then start at once. Any of those actions cancels the
-  // file in flight (a click never waits behind it); it carries on at the next idle moment. A budget per visit; none
-  // with Save-Data or on a slow connection. Desktop only: resting on a loop for half a second fetches the viewer's
-  // full-quality file, when the viewer would use it.
+  // without a scroll, press, key or link hover), the loops the visitor will reach next are fetched into the store,
+  // nearest first, one at a time, at the lowest priority; their tiles then start at once. Any of those actions pauses it
+  // after the piece in flight, and what came is kept. A budget per visit; none with Save-Data or on a slow connection.
+  // Desktop only: resting on a loop for half a second fetches the viewer's full-quality file, when it would be used.
   const net = navigator.connection || {};
   const slowNet = !!net.saveData || /(^|-)(2g|3g)$/.test(net.effectiveType || '');
   const BUDGET = (coarse ? 8 : 20) * 1e6;
-  const memo = (() => { try { return JSON.parse(sessionStorage.getItem('ahead') || '{}'); } catch (e) { return {}; } })();   // this visit: files fetched, bytes spent
-  memo.f = memo.f || {}; memo.b = memo.b || 0;
-  const save = () => { try { sessionStorage.setItem('ahead', JSON.stringify(memo)); } catch (e) {} };
-  let lastAct = performance.now(), inflight = null, aheadT = 0;
+  let spent = 0; try { spent = +sessionStorage.getItem('ahead') || 0; } catch (e) {}      // on earlier pages of this visit
+  addEventListener('pagehide', () => { try { sessionStorage.setItem('ahead', String(spent + store.later)); } catch (e) {} });
+  let lastAct = performance.now(), aheadT = 0;
   const why = window.__mediaWhy = window.__mediaWhy || {};
   window.__media = (url, reason) => { if (url && !why[url]) why[url] = reason; };
-  const stopAhead = () => { lastAct = performance.now(); if (inflight) { inflight.abort(); inflight = null; } clearTimeout(aheadT); aheadT = setTimeout(loadAhead, 1600); };
-  ['scroll', 'pointerdown', 'keydown', 'wheel', 'touchstart'].forEach(e => addEventListener(e, stopAhead, {passive: true, capture: true}));
-  addEventListener('pointerover', e => { const a = e.target.closest && e.target.closest('a[href]'); if (a && !a.classList.contains('m')) stopAhead(); }, {passive: true});
-  // Leaving the page: a download still under way keeps Chrome from holding the page in its back/forward cache (Back
-  // would then build it again from scratch, glass and all). So the file in flight is cancelled, and so is any loop
-  // whose file is not all in yet (it picks up again, from the cache, if the visitor comes back); loops already loaded
-  // stay exactly as they are.
-  // (Not when the next page shows the same loops, home and /renders/: there the download carries on for that page.)
-  let goingTo = '';
-  addEventListener('pageswap', e => { try { goingTo = e.activation && e.activation.entry ? new URL(e.activation.entry.url).pathname : ''; } catch (er) { goingTo = ''; } });
-  addEventListener('pageshow', () => { goingTo = ''; });
-  const homeP = p => /^\/(index\.html)?$/.test(p), rendersP = p => /^\/renders\/(index\.html)?$/.test(p);
+  const act = () => { lastAct = performance.now(); store.quiet(false); clearTimeout(aheadT); aheadT = setTimeout(loadAhead, 1600); };
+  ['scroll', 'pointerdown', 'keydown', 'wheel', 'touchstart'].forEach(e => addEventListener(e, act, {passive: true, capture: true}));
+  addEventListener('pointerover', e => { const a = e.target.closest && e.target.closest('a[href]'); if (a && !a.classList.contains('m')) act(); }, {passive: true});
+  // Leaving the page: a <video> still fetching its own file (only where the store couldn't have it) would keep the page
+  // out of the back/forward cache; it starts over if the visitor comes back. The store stops by itself.
   addEventListener('pagehide', () => {
-    if (inflight) { inflight.abort(); inflight = null; }
-    const here = location.pathname;
-    if ((homeP(here) && rendersP(goingTo)) || (rendersP(here) && homeP(goingTo))) return;
     for (const t of loops) {
-      const v = t.querySelector('video'); if (!v || !v.dataset.ok || whole(v) || v.dataset.keep) continue;
-      v.pause(); v.classList.remove('on'); v.removeAttribute('src'); v.innerHTML = ''; v.load(); delete v.dataset.ok;
+      const v = t.querySelector('video'); if (!v || !v.dataset.ok || v.src || whole(v) || v.dataset.keep) continue;
+      v.pause(); v.classList.remove('on'); v.innerHTML = ''; v.load(); delete v.dataset.ok;
     }
   });
-  function fetchInto(url, reason) {             // the whole file into the cache, cancellable
-    const ac = new AbortController(); inflight = ac; why[url] = why[url] || reason;
-    return fetch(url, {signal: ac.signal, priority: 'low', credentials: 'same-origin'}).then(r => r.ok ? r.arrayBuffer() : null).then(buf => {
-      if (inflight === ac) inflight = null;
-      if (buf) { memo.f[url] = 1; memo.b += buf.byteLength; save(); }
-      return !!buf;
-    }, () => { if (inflight === ac) inflight = null; return false; });
-  }
   function idleNow() {
     if (document.prerendering || document.hidden || viewing || (window.__busy && window.__busy())) return false;
-    if (document.readyState !== 'complete' || performance.now() - lastAct < 1500) return false;
-    // the loops in view are playing (their files are in): nothing of the visitor's is still loading
-    return !loops.some(t => { const v = t.querySelector('video'); return v && v.dataset.ok && !v.paused && v.readyState < 3 && !whole(v); });
+    return document.readyState === 'complete' && performance.now() - lastAct >= 1500 && !store.busy();
   }
   function loadAhead() {
     clearTimeout(aheadT);
-    if (slowNet || !picked || inflight || memo.b > BUDGET || !loops.length) return;
+    if (slowNet || !picked || !loops.length || reduce) return;
     if (!idleNow()) { aheadT = setTimeout(loadAhead, 700); return; }
     // nearest first: just below the screen, then just above, then further away
     const vh = innerHeight;
-    const next = loops.filter(t => !t.hidden && !reduce)
-      .map(t => { const v = t.querySelector('video'), u = loopFile(t), r = t.getBoundingClientRect(); return [r.top >= 0 ? r.top - vh : -r.bottom * 1.5, t, u, v]; })
-      .filter(([, , u, v]) => u && !memo.f[u] && !(v && v.dataset.ok))
-      .sort((a, b) => Math.max(0, a[0]) - Math.max(0, b[0]))[0];
-    if (!next) return;
-    fetchInto(next[2], 'ahead').then(() => { aheadT = setTimeout(loadAhead, 200); });
+    const next = loops.filter(t => !t.hidden)
+      .map(t => { const r = t.getBoundingClientRect(); return [Math.max(0, r.top >= 0 ? r.top - vh : -r.bottom * 1.5), loopFile(t)]; })
+      .filter(([, u]) => u && !store.url(u) && !store.failed(u)).sort((a, b) => a[0] - b[0])[0];
+    if (!next || spent + store.later > BUDGET) return;
+    store.quiet(true); store.want(next[1], 1e6, 'ahead').then(() => { aheadT = setTimeout(loadAhead, 200); });
   }
   if (!slowNet) {
     const go = () => { aheadT = setTimeout(loadAhead, 1600); };
     if (document.prerendering) document.addEventListener('prerenderingchange', go, {once: true}); else go();
     addEventListener('pageshow', e => { if (e.persisted) go(); });
     document.addEventListener('viewer:close', () => { lastAct = performance.now(); go(); });
-    // resting on a loop: the viewer's full-quality file, when the viewer would use it (desktop; the loop's own file first)
     if (fine && !coarse) {
       let restT = 0;
       addEventListener('pointerover', e => {
         const t = e.target.closest && e.target.closest('a.m[data-v]'); clearTimeout(restT); if (!t || reduce) return;
         restT = setTimeout(() => {
-          const f = fit(t), u = fileOf(t.dataset.v + '-m', t);
-          if (!u || memo.f[u] || viewing || !adds(f, t)) return;
-          const v = t.querySelector('video'); if (v && v.dataset.ok && !whole(v)) return;     // the tile's own file is still coming
-          if (inflight) { inflight.abort(); inflight = null; }
-          fetchInto(u, 'intent');
+          const u = fileOf(t.dataset.v + '-m', t);
+          if (u && !viewing && adds(fit(t), t)) store.want(u, 1e5, 'intent');        // after everything on screen
         }, 500);
       }, {passive: true});
     }
@@ -294,9 +309,15 @@
   function hq(el) { if (!el || el.__hq) return; el.__hq = true; if (el === cur) state(); }   // full quality is on screen
   function unhq(el) { if (!el || !el.__hq) return; el.__hq = false; if (el === cur) state(); }     // ...and dropped out again
   let list = [], i = 0, cur = null, busy = false, opener = null;
-  const EASE_OPEN = x => 1 - Math.pow(1 - x, 4);                    // fast out, long soft landing
+  // How things move here: a spring with no bounce, started from rest. It gathers speed over its first frames and lands
+  // softly. (An ease-out starts at full speed: a tenth of the way in its first frame, which reads as a jump.)
+  const spring = (x, v = 0, w = 8) => { const e = Math.exp(-w); return (1 - (1 + (w - v) * x) * Math.exp(-w * x)) / (1 - (1 + w - v) * e); };   // v: the speed it already has
+  const EASE_OPEN = x => spring(x);
+  // the same as a CSS easing, for sliding between pictures; v is the finger's speed, as a share of the way per duration
+  const springCSS = (v = 0) => { const p = []; for (let k = 0; k <= 40; k++) p.push(spring(k / 40, Math.min(7, Math.max(0, v))).toFixed(4)); return `linear(${p.join(',')})`; };
+  const LINEAR = !!(window.CSS && CSS.supports && CSS.supports('transition-timing-function', 'linear(0, 1)'));
   let token = 0;                                                   // a newer open makes an older close's clean-up a no-op
-  const SLIDE = {duration: 460, easing: 'cubic-bezier(.25,.8,.25,1)'};
+  const slideBy = v => ({duration: 520, easing: LINEAR ? springCSS(v) : 'cubic-bezier(.25,.8,.25,1)'});
   // no scrolling behind the viewer, without touching overflow (that re-lays out the page and flickers)
   for (const ev of ['wheel', 'touchmove']) lb.addEventListener(ev, e => { if (lbOpen()) e.preventDefault(); }, {passive: false});
 
@@ -331,7 +352,7 @@
   const mix = (A, B, p) => ({x: A.x + (B.x - A.x) * p, y: A.y + (B.y - A.y) * p, w: A.w + (B.w - A.w) * p, h: A.h + (B.h - A.h) * p, sc: A.sc + (B.sc - A.sc) * p});
   function morph(el, from, to, D, ease, done) {
     stopMorph(el);
-    const N = Math.max(12, Math.round(D / 16)), O = [], I = [];
+    const N = Math.max(12, Math.round(D / 7)), O = [], I = [];      // (fine enough for a 144 Hz screen)
     for (let k = 0; k <= N; k++) { const [o, n] = poseCSS(el.__f, mix(from, to, ease(k / N))); O.push({transform: o}); I.push({transform: n}); }
     const opt = {duration: D, easing: 'linear', fill: 'forwards'};
     const a = el.animate(O, opt), b = el.__in.animate(I, opt);
@@ -361,7 +382,6 @@
     fn(sOf(0)); edgeRaf = requestAnimationFrame(step);
   }
   function edgeOff() { cancelAnimationFrame(edgeRaf); edgeS = 0; stage.style.webkitMaskImage = stage.style.maskImage = ''; }
-  const EASE_OUT = x => 1 - Math.pow(1 - x, 3);
   function hiURL(t, w) {
     const ws = t.dataset.ws.split(',').map(Number), need = w * Math.min(devicePixelRatio || 1, 2.5);
     const pick = ws.find(x => x >= need) || ws[ws.length - 1];
@@ -385,7 +405,10 @@
       const u = hiURL(t, f.w), path = x => new URL(x, location.href).pathname;
       if (path(u) !== path(base.src)) {
         const hi = new Image(); hi.className = 'hi'; hi.alt = ''; hi.decoding = 'async'; hi.src = u;
-        (hi.decode ? hi.decode() : Promise.resolve()).then(() => { hi.classList.add('on'); hq(el); }).catch(() => hq(el));
+        // decoded before the motion starts, it is simply there; otherwise it fades in once the picture has landed (a large
+        // image handed to the GPU in the middle of a motion costs it frames)
+        const join = () => { if (el.__moving) { el.__moving.push(join); return; } if (el.style.visibility === 'hidden') { hi.style.transition = 'none'; requestAnimationFrame(() => { hi.style.transition = ''; }); } hi.classList.add('on'); hq(el); };
+        (hi.decode ? hi.decode() : Promise.resolve()).then(join, join);
         inn.appendChild(hi);
       } else el.__hq = true;
     }
@@ -409,8 +432,10 @@
   function travel(el) {
     const t = el.__loop; if (!t || el.__tv) return;
     const tv = t.querySelector('video'); if (!tv) return;
-    if (!tv.dataset.ok) attach(t);                   // never loaded: it starts now (the tile's image shows until its first frame)
-    tv.dataset.keep = 1; if (tv.paused) tv.play().catch(() => {});
+    const u = loopFile(t), go = () => { attach(t); if (tv.paused) tv.play().catch(() => {}); };
+    tv.dataset.keep = 1;
+    // not here yet: it comes before everything else (the tile's image shows until it plays)
+    if (tv.dataset.ok || !u || store.url(u) || store.failed(u)) go(); else store.want(u, -2, 'viewer').then(() => { if (el.__tv === tv) go(); });
     tv.__home = {parent: tv.parentNode, next: tv.nextSibling};
     mov(el.__in, tv); el.__tv = tv;
   }
@@ -429,19 +454,17 @@
   // screens). Otherwise the travelling video is the full picture, and nothing more loads.
   const adds = (f, t) => Math.min(f.w, f.h) * DPR > tierOf(t) * 1.3;   // (a picture up to 30% larger than its file looks the same)
   const needsMaster = (el) => { const t = el.__loop; return !!t && adds(el.__f, t); };
-  // ...and it starts only once the tile's file is all in (the two never share the line), or after 6 s at the latest
+  // ...and only once its file is here, whole (store.js)
   const whole = (v) => { const b = v.buffered, d = v.duration; return d > 0 && b.length > 0 && b.start(0) <= .05 && b.end(b.length - 1) >= d - .15; };
   function startMaster(el) {
     const t = el.__loop, tv = el.__tv; if (!t || !tv || el.__mv || !el.isConnected) return;
     if (!needsMaster(el)) { hq(el); return; }
-    if (!whole(tv) && !el.__waited) {
-      const t0 = el.__wait0 || (el.__wait0 = performance.now());
-      if (performance.now() - t0 < 6000) { clearTimeout(el.__waitT); el.__waitT = setTimeout(() => { if (cur === el && el.__tv === tv) startMaster(el); }, 250); return; }
-      el.__waited = true;
+    const u = fileOf(t.dataset.v + '-m', t);
+    if (u && !store.url(u) && !store.failed(u)) {
+      el.__mu = u; store.want(u, -1, 'viewer').then(() => { if (cur === el && el.__tv === tv) startMaster(el); }); return;
     }
-    if (window.__media) window.__media(fileOf(t.dataset.v + '-m', t), 'viewer');
     const mv = document.createElement('video'); mv.className = 'master'; mv.muted = true; mv.loop = true; mv.playsInline = true; mv.preload = 'auto';
-    mv.innerHTML = SRC(t.dataset.v + '-m', t);
+    if (u && store.url(u)) mv.src = store.url(u); else mv.innerHTML = SRC(t.dataset.v + '-m', t);
     el.__in.appendChild(mv); el.__mv = mv;
     const dur = () => mv.duration || 1e9, live = v => !v.paused && v.readyState >= 3;
     const drift = () => { const d = mv.duration || 1, x = mv.currentTime - tv.currentTime; return x - d * Math.round(x / d); };
@@ -480,7 +503,7 @@
   const unloadV = x => { x.pause(); x.removeAttribute('src'); x.innerHTML = ''; x.load(); };
   function release(el) {                              // full quality stops; the travelling video goes home, still playing
     if (!el) return;
-    clearTimeout(el.__waitT);
+    if (el.__mu) { store.demote(el.__mu); el.__mu = ''; }       // still on its way: it can wait now
     if (el.__mv) { unloadV(el.__mv); el.__mv = null; }
     const tv = el.__tv; if (!tv) return; el.__tv = null;
     const h = tv.__home; tv.__home = null; delete tv.dataset.keep; tv.playbackRate = 1;
@@ -504,7 +527,8 @@
     gl.style.transform = `translate3d(${f.x / 2 - 14}px, ${f.y + f.h / 2 - 14}px, 0)`;
     gr.style.transform = `translate3d(${innerWidth - f.x / 2 - 14}px, ${f.y + f.h / 2 - 14}px, 0)`;
   }
-  function show(k, dir) {
+  const settled = el => { const m = el.__moving; el.__moving = null; if (m) m.forEach(f => f()); };
+  function show(k, dir, v = 0) {                     // v: how fast the finger let go, in pixels per ms
     if (busy || (dir && list.length < 2)) return false;
     i = (k + list.length) % list.length;
     const old = cur, el = slide(list[i]); cur = el;
@@ -514,8 +538,8 @@
       if (reduce || !dir) { release(old); old.remove(); travel(el); startMaster(el); }
       else {
         busy = true;
-        const W = innerWidth, of = old.__f, nf = el.__f, ox = old.__dx || 0;
-        at(el, nf, dir * W + ox);                  // waiting off screen until it can draw
+        const W = innerWidth, of = old.__f, nf = el.__f, ox = old.__dx || 0, SLIDE = slideBy(Math.abs(v) * 520 / Math.max(1, W - Math.abs(ox)));
+        at(el, nf, dir * W + ox); el.__moving = [];   // waiting off screen until it can draw
         el.__ready.then(() => {
           if (cur !== el) return;
           travel(el);
@@ -523,7 +547,7 @@
           old.animate([{transform: `translate3d(${of.x + ox}px, ${of.y}px, 0)`}, {transform: `translate3d(${of.x - dir * W}px, ${of.y}px, 0)`}], {...SLIDE, fill: 'forwards'})
             .onfinish = () => { release(old); old.remove(); };
           at(el, nf);
-          el.animate([{transform: `translate3d(${nf.x + dir * W + ox}px, ${nf.y}px, 0)`}, {transform: `translate3d(${nf.x}px, ${nf.y}px, 0)`}], SLIDE).onfinish = () => { busy = false; startMaster(el); };
+          el.animate([{transform: `translate3d(${nf.x + dir * W + ox}px, ${nf.y}px, 0)`}, {transform: `translate3d(${nf.x}px, ${nf.y}px, 0)`}], SLIDE).onfinish = () => { busy = false; settled(el); startMaster(el); };
         });
       }
     }
@@ -543,7 +567,7 @@
     edgeOff(); if (offScroll) offScroll();
     busy = false; bg.style.opacity = ''; lb.classList.remove('closing');   // nothing from a previous view may block this one
     const tv0 = t.dataset.v && !reduce && t.querySelector('video'); if (tv0) tv0.dataset.keep = 1;   // its video is about to travel: never paused
-    opener = t; viewing = true; root.classList.add('lb-on'); lb.classList.add('open'); document.dispatchEvent(new Event('viewer:open'));
+    opener = t; viewing = true; clearTimeout(coverT); coverT = setTimeout(() => { covered = viewing; schedule(); }, 620); root.classList.add('lb-on'); lb.classList.add('open'); document.dispatchEvent(new Event('viewer:open'));
     const r = t.getBoundingClientRect();
     cur = null; show(list.indexOf(t), 0); zone();
     const el = cur, f = el.__f, my = token;
@@ -556,7 +580,8 @@
       const ed = edge(t), from = tileState(r, f);
       pose(el, from); if (ed) ed(1);                   // first frame: exactly the tile
       el.style.visibility = ''; t.classList.add('away');
-      morph(el, from, openState(f), 560, EASE_OPEN, () => { if (cur === el) { at(el, f); el.__in.style.transform = ''; startMaster(el); } });
+      el.__moving = [];
+      morph(el, from, openState(f), 560, EASE_OPEN, () => { settled(el); if (cur === el) { at(el, f); el.__in.style.transform = ''; startMaster(el); } });
       if (ed) edgeRun(ed, k => 1 - Math.min(1, EASE_OPEN(k) / .6), 560);       // the soft edge melts away as it grows
       ui.animate([{opacity: 0}, {opacity: 0, offset: .55}, {opacity: 1}], {duration: 720});
       st.animate([{opacity: 0}, {opacity: 0, offset: .55}, {opacity: 1}], {duration: 720});
@@ -586,7 +611,7 @@
     ui.getAnimations().forEach(a => a.cancel());
     ui.animate([{opacity: 0}, {opacity: 0}], {duration: 600, fill: 'forwards'});      // the caption leaves at once
     lb.classList.add('closing'); bg.style.opacity = ''; lb.classList.remove('bg-on');
-    viewing = false; if (!coarse) schedule();       // desktop: the page's loops carry on during the glide (phones: once it lands)
+    viewing = covered = false; clearTimeout(coverT); gap = 30; burst = false; later = setTimeout(schedule, 30);       // the page's loops play again as it comes back into view, in quick turn (all in one instant cost the glide its first frames)
     const f = el.__f, from = nowState(el), r = t.getBoundingClientRect();
     stopMorph(el); el.getAnimations().forEach(a => a.cancel()); el.__in.getAnimations().forEach(a => a.cancel());
     const onScreen = !t.hidden && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth;
@@ -606,8 +631,8 @@
       // end, so the picture lands exactly on its tile wherever the page has been scrolled to. (Restarting the glide
       // towards the tile's new place on every scroll event made it hold and lurch.)
       const s0 = edgeS, y0 = scrollY;
-      morph(el, from, tileState(r, f), 520, EASE_OUT, land);
-      if (ed) edgeRun(ed, k => s0 + (1 - s0) * Math.max(0, (EASE_OUT(k) - .35) / .65), 520);     // the soft edge grows in with the glide
+      morph(el, from, tileState(r, f), 520, EASE_OPEN, land);
+      if (ed) edgeRun(ed, k => s0 + (1 - s0) * Math.max(0, (EASE_OPEN(k) - .35) / .65), 520);     // the soft edge grows in with the glide
       let raf = 0;
       const follow = () => {                       // (after the glide, while the picture hands over to its tile: all of it)
         if (!el.isConnected || my !== token) { raf = 0; return; }
@@ -619,7 +644,7 @@
       offScroll = () => { cancelAnimationFrame(raf); el.style.translate = ''; offScroll = null; };
     } else {                                        // its tile is elsewhere: fade away where it is, about its centre
       const to = {x: from.x + from.w * .02, y: from.y + from.h * .02, w: from.w * .96, h: from.h * .96, sc: from.sc * .96};
-      morph(el, from, to, 340, EASE_OUT, () => { unhide(t); release(el); el.remove(); finish(); });
+      morph(el, from, to, 340, EASE_OPEN, () => { unhide(t); release(el); el.remove(); finish(); });
       el.animate([{opacity: 1}, {opacity: 0}], {duration: 340, easing: 'cubic-bezier(.33,1,.68,1)', fill: 'forwards'});
     }
     (opener && opener === t ? opener : t).focus({preventScroll: true});
@@ -693,7 +718,7 @@
     dx = e.clientX - sx; dy = e.clientY - sy;
     if (!axis && Math.hypot(dx, dy) > 8) axis = Math.abs(dx) > Math.abs(dy) ? 'x' : (dy > 0 ? 'y' : 'n');
     if (!axis || axis === 'n') return;
-    if (!moved && cur.__anim) { stopMorph(cur); at(cur, cur.__f); cur.__in.style.transform = ''; }   // a drag takes over a still-opening image
+    if (!moved && cur.__anim) { stopMorph(cur); settled(cur); at(cur, cur.__f); cur.__in.style.transform = ''; }   // a drag takes over a still-opening image
     moved = true; if (!pend) pend = requestAnimationFrame(paint);
   });
   stage.addEventListener('pointerup', e => {
@@ -709,7 +734,7 @@
       return;
     }
     const v = (axis === 'x' ? dx : dy) / Math.max(1, performance.now() - t0), f = cur.__f;
-    if (axis === 'x' && (Math.abs(dx) > 70 || Math.abs(v) > .45) && show(i + (dx < 0 ? 1 : -1), dx < 0 ? 1 : -1)) {}   // moved on
+    if (axis === 'x' && (Math.abs(dx) > 70 || Math.abs(v) > .45) && show(i + (dx < 0 ? 1 : -1), dx < 0 ? 1 : -1, v)) {}   // moved on
     else if (axis === 'y' && (dy > 110 || v > .55)) close();
     else { cur.__dx = 0; cur.animate([{transform: cur.style.transform}, {transform: `translate3d(${f.x}px, ${f.y}px, 0) scale(1)`}], {duration: 320, easing: 'cubic-bezier(.2,.8,.2,1)'}); at(cur, f); bg.style.opacity = ''; }
   });
