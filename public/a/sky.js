@@ -75,7 +75,7 @@ void main() {
   const SKY = `#version 300 es
 precision highp float;
 uniform vec2 u_from, u_across, u_down, u_view, u_pointer, u_vel, u_eye; uniform vec4 u_bendAt, u_skyAt, u_litAt, u_bendIn, u_skyIn, u_litIn;
-uniform vec3 u_main, u_low, u_mid, u_high, u_glow, u_page, u_brushA, u_brushB; uniform float u_fade, u_warp, u_flip, u_film, u_front, u_relief, u_touch, u_radius, u_dpr, u_top, u_part;
+uniform vec3 u_main, u_low, u_mid, u_high, u_glow, u_page, u_brushA, u_brushB; uniform float u_fade, u_warp, u_flip, u_film, u_front, u_relief, u_touch, u_radius, u_dpr, u_top, u_part, u_only;
 uniform sampler2D u_clouds, u_brush, u_grain; out vec4 o;
 float brush(vec2 at, vec3 w) { return dot(textureLod(u_brush, (1. + fract(at / 32.) * 256.) / 258., 0.).rgb * 2. - 1., w); }
 vec3 masks(vec2 uv) { return textureLod(u_clouds, clamp(u_skyAt.xy + uv * u_skyAt.zw, u_skyIn.xy, u_skyIn.zw), 0.).rgb; }
@@ -111,6 +111,8 @@ void main() {
     whole = smoothstep(0., .34, reach + .34 * lA * lB + .16 * lA + .20 * strands + .10 * bend.x - mix(-.30, 1.36, u_part));
     col = mix(col, u_high, whole * (1. - whole) * 4. * .38);                    // the light behind comes through where it is thin
   }
+  // the clouds alone, for passing in front of things: the open sky between them lets through what is behind
+  if (u_only > 0.) whole *= smoothstep(.04, .8, lA * lB) * u_only;
   o = vec4(col, 1.) * whole;
 }`;
 
@@ -175,7 +177,7 @@ void main() {
     canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); P = null; }); canvas.addEventListener('webglcontextrestored', () => { try { build(); } catch (e) {} });
     return {
       lost: () => !P,
-      draw(L, clock, w, h, dpr, touch, parting) {        // parting: {at: [x, y], by: 0 to 1}
+      draw(L, clock, w, h, dpr, touch, parting, only) {        // parting: {at: [x, y], by: 0 to 1}; only: the clouds alone, 0 to 1
         if (!P || w < 1 || h < 1 || !P.clouds.ready() || !P.sky.ready()) return false;
         const M = map(w, h, L), t = (L.start + clock * L.speed) * .85;
         if (M.W > tw || M.H > th) { tw = Math.max(tw, Math.ceil(M.W / 64) * 64); th = Math.max(th, Math.ceil(M.H / 64) * 64); if (small) gl.deleteTexture(small); small = texture(tw, th, null, gl.LINEAR); gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, small, 0); }
@@ -184,7 +186,7 @@ void main() {
         gl.bindFramebuffer(gl.FRAMEBUFFER, null); const pw = Math.ceil(w * dpr), ph = Math.ceil(h * dpr); gl.viewport(0, canvas.height - ph, pw, ph); gl.useProgram(P.sky.p);
         const S = r => [r[0] / tw, r[1] / th, r[2] / tw, r[3] / th];
         P.sky.set({from: M.from, across: M.across, down: M.down, view: [w, h], bendAt: S(M.bendAt), skyAt: S(M.m.at), litAt: S(M.l.at), bendIn: S(M.bendIn), skyIn: S(M.m.within), litIn: S(M.l.within), main: L.main, low: L.low, mid: L.mid, high: L.high, glow: L.glow, page,
-          brushA: weights(t * .3), brushB: weights(t * .4 + 1.5), fade, warp: M.warp, flip: (Math.sin(t) + 1) / 2, film: L.grain / 200, front: L.front, relief: L.relief, pointer: touch ? touch.at : [0, 0], vel: touch ? touch.v : [0, 0], touch: touch ? touch.here : 0, radius: M.radius, dpr, top: canvas.height, eye: parting ? parting.at : [0, 0], part: parting ? parting.by : 0});
+          brushA: weights(t * .3), brushB: weights(t * .4 + 1.5), fade, warp: M.warp, flip: (Math.sin(t) + 1) / 2, film: L.grain / 200, front: L.front, relief: L.relief, pointer: touch ? touch.at : [0, 0], vel: touch ? touch.v : [0, 0], touch: touch ? touch.here : 0, radius: M.radius, dpr, top: canvas.height, eye: parting ? parting.at : [0, 0], part: parting ? parting.by : 0, only: only || 0});
         [[P.sky.u.u_clouds, small], [P.sky.u.u_brush, P.brush], [P.sky.u.u_grain, P.grain]].forEach(([l, x], i) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, x); gl.uniform1i(l, i); }); gl.activeTexture(gl.TEXTURE0);
         gl.drawArrays(gl.TRIANGLES, 0, 3); return true;
       },
@@ -201,7 +203,32 @@ void main() {
       this.here += ((to ? 1 : 0) - this.here) * (1 - Math.exp(-dt * (to ? 6 : 1.6)));
     }
   }
-  window.Sky = {LOOKS, mix, painter, Touch};
+  // A sky that lives on the page. Learnt the hard way (26 Dec 2026): two looks may differ in colour only. Their shapes,
+  // zooms, turns and speeds were blended once, and the sky raced and swung as the page was scrolled. So here one shape is
+  // given for good, one clock runs at one pace whatever the page does, and `tone` alone changes with the scroll.
+  //   live(canvas, {shape, tone: () => look, part: () => 0 to 1, eye: () => [x, y], only, pace, ahead, shown: () => bool})
+  // It is drawn as sharp as the screen (twice at most). Where that is too much for a device it steps down, and back up once
+  // it copes; out of view, or in a hidden tab, it rests. With less movement asked for it stands still.
+  const TONES = ['main', 'low', 'mid', 'high', 'glow'];
+  function live(canvas, o) {
+    const P = painter(canvas, {parts: !!(o.part || o.only)}); if (!P) { canvas.classList.add('none'); return null; }
+    const still = matchMedia('(prefers-reduced-motion: reduce)'); let q = 1, clock = o.ahead || 0, raf = 0, last = 0, drawn = 0, w = 0, h = 0, seen = true, first = false, slow = 0, fine = 0, dirty = true;
+    const size = () => { w = canvas.clientWidth; h = canvas.clientHeight; const d = Math.min(devicePixelRatio || 1, 2) * q, W = Math.max(1, Math.round(w * d)), H = Math.max(1, Math.round(h * d)); if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; } dirty = true; };
+    const look = () => { const t = o.tone(), L = {...o.shape}; for (const k of TONES) L[k] = t[k]; return L; };
+    function frame(ms) {
+      raf = 0; const gap = last ? ms - last : 16; last = ms; if (!still.matches) clock += Math.min(gap, 50) / 1000 * (o.pace || 1);
+      if (w && h && (!o.shown || o.shown()) && (dirty || (o.moved && o.moved()) || (!still.matches && ms - drawn > 25))) {
+        const by = o.part ? o.part() : 0; if (P.draw(look(), clock, w, h, canvas.width / w, null, by > 0 ? {at: o.eye(), by} : null, typeof o.only === 'function' ? o.only() : o.only)) { drawn = ms; dirty = false; if (!first) { first = true; canvas.classList.add('on'); } }
+      }
+      // half a second of late frames in a row: one step softer. Eight good seconds: one step back
+      if (first && !still.matches) { if (gap > 34) { slow += gap; fine = 0; } else { slow = Math.max(0, slow - gap * 2); fine += gap; } if (slow > 500 && q > .5) { q = Math.max(.5, q - .2); slow = 0; size(); } else if (fine > 8000 && q < 1) { q = Math.min(1, q + .1); fine = 0; size(); } }
+      go();
+    }
+    const go = () => { if (!raf && seen && !document.hidden) raf = requestAnimationFrame(frame); };
+    new IntersectionObserver(es => { seen = es[0].isIntersecting; last = 0; go(); }, {rootMargin: '80px'}).observe(canvas); new ResizeObserver(() => { size(); go(); }).observe(canvas); document.addEventListener('visibilitychange', () => { last = 0; go(); }); size(); go();
+    return {again() { dirty = true; go(); }, get q() { return q; }, get clock() { return clock; }};
+  }
+  window.Sky = {LOOKS, mix, painter, Touch, live, hex};
   // its two pictures, made while nothing else is going on
   addEventListener('load', () => (window.requestIdleCallback || (f => setTimeout(f, 600)))(() => pictures()));
 })();

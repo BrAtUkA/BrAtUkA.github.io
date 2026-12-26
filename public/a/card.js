@@ -214,6 +214,6 @@
     new IntersectionObserver(es => { seen = es[0].isIntersecting; if (seen) { if (!sky) { sky = Sky.painter(skyC); row.classList.toggle('plain', !sky); } last = 0; go(); } }, {rootMargin: '200px'}).observe(row);
     row.__card = api; fit(); draw(0); new ResizeObserver(() => { if (!out) { fit(); draw(performance.now()); go(); } }).observe(row);
   }
-  window.Card = {Body, mount: card};
+  window.Card = {Body, Spring, mount: card};
   document.querySelectorAll('.bc').forEach(card);
 })();
