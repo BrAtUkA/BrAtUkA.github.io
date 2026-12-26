@@ -24,7 +24,7 @@
     evening: look(0xA87AA6, 0x0D0B26, 0xC9474F, 0xF3BFB0, 0x2C1B52, {turn: 14, band: 1, depth: 2.1, relief: .8}),
     storm: {...Sky.LOOKS.card, depth: 1.5, turn: 50, band: .74},
   };
-  const NIGHT = {...Sky.LOOKS.night, turn: 118, band: .46, depth: 1.35, relief: .75};
+  const NIGHT = {...Sky.LOOKS.night, turn: 146, band: .44, depth: 1.4, relief: .75};
   const VEIL = {dawn: .64, morning: .5, noon: .52, late: .42, dusk: .55, evening: .55, storm: .35};
   // on a phone the words are at the top, so the deep is; and more of it where there is a lot to read
   const up = (L, name) => tall ? {...L, turn: 168, ...(/dusk|evening|storm/.test(name) ? {depth: 2.1, band: 1} : {depth: 1.2})} : L;
@@ -74,8 +74,9 @@
   let tip = [0, 0], tipTo = [0, 0]; if (fine) addEventListener('pointermove', e => { if (e.pointerType === 'mouse') tipTo = [e.clientX / vw * 2 - 1, e.clientY / vh * 2 - 1]; }, {passive: true});
 
   // ── a semester, folding: [title, what it is, colour, where it starts (x, y in hundredths of the box), its tilt] ──
-  const FILES = [['Week 12', 'Intermediate code', '#2563d8', -76, -62, -11], ['Week 11', 'Symbol tables', '#0f9474', 4, -84, 5], ['Week 10', 'Type checking', '#7440c9', 78, -52, 12], ['Assignment 2', 'Lexical analyser', '#c2560f', -92, 18, 8], ['Final', 'Fall 2025', '#3a4660', 88, 34, -9], ['Midterm', 'Fall 2025', '#3a4660', -46, 78, -6], ['Assignment 3', 'Symbol table', '#c2560f', 40, 82, 7]];
-  const fold = $('.sw-fold'); fold.innerHTML = '<div class="pk"><span><svg viewBox="0 0 24 24"><path d="M4 19.500V5a2 2 0 0 1 2-2h14v18H6a2 2 0 0 1 0-4h14M9 7h7"/></svg><b>Study pack</b><small>Compiler Construction, whole semester</small></span></div>' + FILES.map(f => `<div class="fl"><i style="--c:${f[2]}">${f[0]}</i><b>${f[1]}</b></div>`).join('');
+  const FILES = [['Intermediate code', 'Week 12', '#2563d8', -76, -62, -11, 'code'], ['Symbol tables', 'Week 11', '#0f9474', 4, -84, 5, 'code'], ['Type checking', 'Week 10', '#7440c9', 78, -52, 12, 'code'], ['Assignment 2', 'Lexical analyser', '', -92, 18, 8, 'text'], ['Final examination', 'Fall 2025, 3 hours, 50 marks', '', 88, 34, -9, 'text'], ['Midterm examination', 'Fall 2025, 90 minutes, 25 marks', '', -46, 78, -6, 'text'], ['Assignment 3', 'Symbol table and scope checking', '', 40, 82, 7, 'text']];
+  const LINES = [78, 52, 66, 40, 58, 30], sheet = k => LINES.map((w, i) => `<rect x="0" y="${i * 9}" width="${(w + k * 13) % 60 + 32}" height="3.4" rx="1.7"/>`).join('');
+  const fold = $('.sw-fold'); fold.innerHTML = '<div class="pk"><span><svg viewBox="0 0 24 24"><path d="M4 19.500V5a2 2 0 0 1 2-2h14v18H6a2 2 0 0 1 0-4h14M9 7h7"/></svg><b>Study pack</b><small>Compiler Construction, whole semester</small></span></div>' + FILES.map((f, k) => `<div class="fl ${f[6]}"${f[2] ? ` style="--c:${f[2]}"` : ''}><i>${f[6] === 'code' ? `<small>${f[1]}</small>${f[0]}` : `${f[0]}<small>${f[1]}</small>`}</i><b><svg viewBox="0 0 100 50" preserveAspectRatio="xMidYMin meet">${sheet(k)}</svg></b></div>`).join('');      // as the app draws a file: slides with their colour, a paper as a page
   const pk = fold.firstChild, fl = $$('.fl', fold);
   function pack(p) {
     const W = fold.clientWidth / 200, H = fold.clientHeight / 200, k = tall ? .72 : 1, pkW = pk.offsetWidth;
