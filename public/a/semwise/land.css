@@ -4,7 +4,7 @@
 :root{--gut:max(clamp(16px,4vw,92px),env(safe-area-inset-left,0px));--ink:#fff;--say:#f4f7ff;--shade:0 1px 26px rgba(6,28,110,.7),0 0 8px rgba(6,28,110,.38);color-scheme:dark}
 *{box-sizing:border-box;min-width:0}html{-webkit-text-size-adjust:100%}body{margin:0;background:#0b2a78;color:var(--ink);font:17px/1.5 Geist,system-ui,sans-serif;-webkit-font-smoothing:antialiased;overflow-x:clip}h1,h2,p{margin:0}a{color:inherit}canvas,svg,img{display:block}[hidden]{display:none!important}
 button{font:inherit;color:inherit}:focus-visible{outline:3px solid #fff;outline-offset:5px}h2:focus{outline:0}.gut{padding-inline:var(--gut)}
-.sky{position:fixed;left:0;top:0;width:100%;height:100lvh;z-index:-1;opacity:0;transition:opacity .8s}.sky.on{opacity:1}.sky.none{display:none}
+.sky{position:fixed;left:0;top:0;width:100%;height:100lvh;z-index:-1;opacity:0;transition:opacity .5s}.sky.on{opacity:1}.sky.none{display:none}
 .top{position:absolute;z-index:12;inset:0 0 auto;padding-top:22px;display:flex;font-size:15px;color:#eef2fb}.top a{text-decoration:none}.top nav{margin-left:auto;display:flex;gap:clamp(14px,3vw,32px)}@media(max-width:760px){.top .o{display:none}}@media(max-width:374px){.top nav{gap:11px}.top{font-size:14px}}
 
 /* the landing: the word, one line about it, the way to get it, and the app's own cards hung about them */
@@ -23,7 +23,9 @@ button{font:inherit;color:inherit}:focus-visible{outline:3px solid #fff;outline-
 
 /* the opening: his black over everything, and the sky inside the word */
 .cut{position:absolute;inset:0;width:100%;height:100%;z-index:8;pointer-events:none;display:none}.opening .cut,.by-scroll .cut{display:block}.first{display:none}.opening .mid{visibility:hidden}
-.opening .cut{animation:late 0s 7s forwards}.opening .mid{animation:come 0s 7s forwards}@keyframes late{to{visibility:hidden}}@keyframes come{to{visibility:visible}}   /* if the script never comes */
+.opening .cut{animation:late 0s 6s forwards}.opening .mid{animation:come 0s 6s forwards}@keyframes late{to{visibility:hidden}}@keyframes come{to{visibility:visible}}   /* if the script never comes */
+/* until it does, the word stands where it will be cut, in the sky's own blue */
+.opening body{background:#3b7cf0}.opening:not(.going) .mid{z-index:9}.opening:not(.going) .mid h1{visibility:visible}.opening:not(.going) .mid h1 svg{fill:#3b7cf0}
 .by-scroll .hero{height:290svh}.by-scroll .stage{position:sticky;top:0}.by-scroll .first{display:block;position:absolute;z-index:9;left:0;right:0;bottom:13svh}.by-scroll .first .big{font-size:clamp(2rem,3.5vw,3.9rem);line-height:1.02;letter-spacing:-.04em;max-width:9em}.by-scroll .first .sm{margin-top:16px;max-width:27em;color:#b9b2b4;text-shadow:none}
 
 /* the way to get it */
@@ -65,4 +67,4 @@ button{font:inherit;color:inherit}:focus-visible{outline:3px solid #fff;outline-
 @media(prefers-reduced-motion:reduce){*{transition-duration:.01s!important}}
 
 /* the lab's own switch: not part of the page */
-.lab{position:fixed;z-index:60;right:14px;bottom:14px;font:500 14px/1.3 Geist,sans-serif;background:#07090ff0;border-radius:20px;box-shadow:0 14px 40px #0007}.lab summary{cursor:pointer;padding:13px 18px;list-style:none}.lab summary::-webkit-details-marker{display:none}.lab div{padding:0 10px 10px}.lab p{color:#9ba4b6;padding:4px 8px 6px}.lab nav{display:flex;gap:3px;margin-bottom:6px}.lab a{padding:10px 13px;border-radius:14px;text-decoration:none;color:#c9d0dd;white-space:nowrap}.lab a[aria-current]{background:#fff;color:#0a0c12}@media(max-width:860px){.lab{bottom:auto;top:calc(50svh - 24px);right:0;border-radius:18px 0 0 18px}.lab:not([open]) summary{padding:12px 10px;font-size:12px;writing-mode:vertical-rl}}
+.lab{position:fixed;z-index:60;right:14px;bottom:14px;font:500 14px/1.3 Geist,sans-serif;background:#07090ff0;border-radius:20px;box-shadow:0 14px 40px #0007}.lab summary{cursor:pointer;padding:12px 18px;list-style:none}.lab:not([open]){background:#fff;color:#0a1530}.lab a:focus-visible,.lab summary:focus-visible{outline-offset:2px}.lab summary::-webkit-details-marker{display:none}.lab div{padding:0 10px 10px}.lab p{color:#9ba4b6;padding:4px 8px 6px}.lab nav{display:flex;gap:3px;margin-bottom:6px}.lab a{padding:10px 13px;border-radius:14px;text-decoration:none;color:#c9d0dd;white-space:nowrap}.lab a[aria-current]{background:#fff;color:#0a0c12}@media(max-width:860px){.lab{bottom:auto;top:68svh;right:0;border-radius:18px 0 0 18px}.lab:not([open]) summary{padding:12px 10px;font-size:12px;writing-mode:vertical-rl}}

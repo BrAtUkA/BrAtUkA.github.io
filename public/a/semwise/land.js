@@ -148,7 +148,7 @@
   if (open < 1) for (const k of ['wheel', 'touchstart', 'pointerdown', 'keydown', 'scroll']) addEventListener(k, () => { hurry = 5; }, {passive: true, once: true});
 
   // ── a frame ──
-  let raf = 0, last = 0, clock = 0, seen = true, keepOn = null, toned = '';
+  let raf = 0, last = 0, clock = 0, seen = true, keepOn = null, toned = '', deepAt = null;
   const shade = (lit, deep) => { lit = Math.round(lit * 40) / 40; deep = Math.round(deep * 40) / 40; const v = lit + '/' + deep; if (v !== toned) { toned = v; tone = Sky.mix(Sky.mix(DAY, DEEP, deep), LIT, lit); if (sky) sky.again(); } };
   const go = () => { if (!raf) raf = requestAnimationFrame(frame); };
   new IntersectionObserver(es => { seen = es[0].isIntersecting; go(); }).observe(hero); addEventListener('scroll', go, {passive: true}); addEventListener('resize', () => { measure(); go(); }); document.addEventListener('visibilitychange', () => { last = 0; go(); });
@@ -156,8 +156,9 @@
     raf = 0; const dt = Math.min(.12, last ? (ms - last) / 1000 : 0), W = stage.clientWidth, H = stage.clientHeight, tall = TALL.matches; last = ms; if (!still.matches) clock += dt;
     // how far through the letters, and how much of the landing is there
     if (byScroll) { const q = clamp(-hero.getBoundingClientRect().top / Math.max(1, hero.offsetHeight - H)); cut(still.matches ? (q > .3 ? 1 : 0) : clamp(q / .62), W, H); reveal = still.matches ? +(q > .3) : clamp((q - .28) / .26); const o = 1 - ease(clamp(q / .16)); first.style.opacity = o; first.style.visibility = o ? '' : 'hidden'; }
-    else { if (open < 1) { open = Math.min(1, open + dt * hurry / 2.1); cut(clamp((open - .24) / .62), W, H); if (open === 1) root.classList.remove('opening'); } reveal = clamp((open - .56) / .42); }
-    shade(1 - ease(clamp(reveal * 1.2)), ease(clamp(1 - hero.getBoundingClientRect().bottom / innerHeight))); const r = ease(reveal); mid.style.opacity = r; mid.style.visibility = r ? 'visible' : 'hidden'; mid.style.scale = r < 1 ? lerp(.955, 1, r) : '';
+    else { if (open < 1) { open = Math.min(1, open + dt * hurry / 2.1); cut(clamp((open - .24) / .62), W, H); root.classList.add('going'); if (open === 1) root.classList.remove('opening'); } reveal = clamp((open - .56) / .42); }
+    const deep = ease(clamp(1 - hero.getBoundingClientRect().bottom / innerHeight)); deepAt = deepAt === null || still.matches ? deep : deepAt + (deep - deepAt) * (1 - Math.exp(-dt * 5)); if (Math.abs(deep - deepAt) < .004) deepAt = deep;     // eased, for a press jumps the page and the light must not jump with it
+    shade(1 - ease(clamp(reveal * 1.2)), deepAt); const r = ease(reveal); mid.style.opacity = r; mid.style.visibility = r ? 'visible' : 'hidden'; mid.style.scale = r < 1 ? lerp(.955, 1, r) : '';
     // the cards
     const box0 = stage.getBoundingClientRect(), under = tall ? mid.offsetTop + mid.offsetHeight : 0, free = H - under, k = tall ? Math.min(W / 412, free / 366) : clamp(Math.min(W / 1920, H / 945), .4, 1.25);
     if (seen) for (const t of T) {
@@ -179,7 +180,7 @@
     if (pressed) { G.step(dt); if (G.still(.0015)) { G.rest(G.to); } drawPass(); if (!G.to && G.at === 0) { pass.hidden = true; pressed.style.visibility = ''; pressed.focus({preventScroll: true}); pressed = null; } }
     // the small button stands in for the big one whenever that one isn't there
     const b = $('.get', mid).getBoundingClientRect(), on = open >= 1 && shown === null && !(reveal > .4 && b.bottom > 30 && b.top < innerHeight - 20); if (on !== keepOn) { keepOn = on; keep.classList.toggle('on', on); }
-    if ((seen && !document.hidden) || flights.size || (pressed && G.at !== G.to)) go(); else last = 0;
+    if ((seen && !document.hidden) || flights.size || deepAt !== deep || (pressed && G.at !== G.to)) go(); else last = 0;
   }
   measure(); go(); if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { measure(); go(); });
   // everything further down, once the page has nothing better to do
