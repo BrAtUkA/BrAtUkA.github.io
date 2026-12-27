@@ -10,6 +10,7 @@ Topics: Rust / Tauri, Python, TypeScript, C# / .NET, Reverse Engineering, AI / M
 
 ## Project Write-ups
 - [All projects](https://bratuka.dev/projects/) - What each project does and how it works, with screenshots and diagrams.
+- [Semwise](https://bratuka.dev/projects/semwise/) - An app for students of COMSATS Wah. It signs in for you, checks day and night, and tells you what changed.
 - [PDF Dark Mode Converter](https://bratuka.dev/projects/pdf-dark-mode-converter/)
 - [KnoxHybrid Monitor](https://bratuka.dev/projects/knoxhybrid-monitor/)
 - [Blend-CamMoCap](https://bratuka.dev/projects/blend-cammocap/) - Android phone as a handheld virtual camera for Blender, baked to keyframes.

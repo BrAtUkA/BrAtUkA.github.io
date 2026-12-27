@@ -50,9 +50,24 @@ async function ranged(request, res) {
 }
 
 // /a/m/* comes from R2. URLs carry ?v=<content hash>, so a year of caching is safe. Range requests are answered
-// with 206 (Safari plays video only that way); conditional requests with 304.
-async function media(request, env, key) {
+// with 206 (Safari plays video only that way); conditional requests with 304. Each file is also kept in Cloudflare's
+// cache in the visitor's own region (which answers ranges and 304s from the whole file by itself), so only the first
+// visitor there waits for storage. Only addresses with a version are kept: the others may change.
+async function media(request, env, ctx, key) {
   if (request.method !== 'GET' && request.method !== 'HEAD') return new Response(null, { status: 405, headers: { allow: 'GET, HEAD' } });
+  const url = new URL(request.url), v = url.searchParams.get('v'), cache = v && globalThis.caches && caches.default;
+  const whole = cache && new Request(url.origin + url.pathname + '?v=' + encodeURIComponent(v));
+  if (cache && request.method === 'GET') {
+    const h = new Headers(); for (const n of ['range', 'if-none-match']) if (request.headers.has(n)) h.set(n, request.headers.get(n));
+    const hit = await cache.match(new Request(whole, { headers: h })).catch(() => undefined);
+    if (hit) { const r = new Response(hit.body, hit); r.headers.set('x-media', 'edge'); return r; }
+    ctx.waitUntil((async () => {                     // the whole file, for the next one who asks
+      const o = await env.MEDIA.get(key); if (!o) return;
+      const g = new Headers(SECURITY); o.writeHttpMetadata(g); g.set('etag', o.httpEtag); g.set('accept-ranges', 'bytes');
+      g.set('cache-control', 'public, max-age=31536000, immutable'); g.set('content-length', String(o.size));
+      await cache.put(whole, new Response(o.body, { headers: g }));
+    })().catch(() => {}));
+  }
   const obj = await env.MEDIA.get(key, { range: request.headers, onlyIf: request.headers });
   if (obj === null) return new Response('Not found', { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8', ...SECURITY } });
   const h = new Headers(SECURITY);
@@ -70,7 +85,7 @@ async function media(request, env, key) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const path = url.pathname;
 
@@ -80,7 +95,7 @@ export default {
       if (m) return Response.redirect(to + (m[1] || '/') + url.search, 301);
     }
 
-    if (path.startsWith('/a/m/')) return media(request, env, decodeURIComponent(path.slice(5)));
+    if (path.startsWith('/a/m/')) return media(request, env, ctx, decodeURIComponent(path.slice(5)));
     const review = url.hostname.endsWith('.workers.dev') || url.hostname === 'preview.bratuka.dev';
     // the design labs are for review only: on the real site they don't exist (the 404 page, as for any missing path)
     if (!review && (path === '/lab' || path.startsWith('/lab/'))) {
@@ -96,7 +111,10 @@ export default {
     for (const [k, v] of Object.entries(SECURITY)) out.headers.set(k, v);
     if (review) out.headers.set('x-robots-tag', 'noindex, nofollow');   // review previews stay out of search
     const type = out.headers.get('content-type') || '';
-    if (path.startsWith('/a/')) out.headers.set('cache-control', 'public, max-age=604800, stale-while-revalidate=86400');   // renders: a week
+    // files whose address carries their version never change under it: a year. The rest: a week
+    // (only what is there: while a new version spreads, a file may be missing for a few seconds, and that must not be kept)
+    if (path.startsWith('/a/') && !res.ok && res.status !== 304) out.headers.set('cache-control', 'no-store');
+    else if (path.startsWith('/a/')) out.headers.set('cache-control', url.searchParams.has('v') ? 'public, max-age=31536000, immutable' : 'public, max-age=604800, stale-while-revalidate=86400');
     else if (type.includes('text/html')) out.headers.set('cache-control', 'public, max-age=0, must-revalidate');
     // previews stay out of the visitor stats: the analytics token belongs to bratuka.dev (elsewhere it is refused, with console errors)
     if (review && type.includes('text/html'))
