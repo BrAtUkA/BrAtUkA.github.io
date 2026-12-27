@@ -11,6 +11,8 @@
 //   - A card is seen from the moment it is dealt and never before: `came` alone says so. (Two things showed cards once, and on a first
 //     visit they were there, gone, and there again.) Nothing is dealt until its picture and the lettering are ready.
 //   - Nothing runs while nothing happens: the drift and the leaving are the browser's own (CSS), the springs stop when still.
+//   - Nothing is measured while the page is scrolled, and nothing is painted while something flies: what moves is a finished layer, and the
+//     browser moves it by itself (transform and opacity alone). tests/perf/profile.js says what a frame costs; run it before and after.
 (() => {
   const $ = (s, e = document) => e.querySelector(s), $$ = (s, e = document) => [...e.querySelectorAll(s)];
   const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v)), lerp = (a, b, t) => a + (b - a) * t, ease = t => t * t * (3 - 2 * t), DEG = Math.PI / 180;
@@ -28,12 +30,22 @@
     hero: DAY, news: look(0x4F7CCB, 0x08256F, 0x255CC6, 0x537CC6, 0x103C9F), marks: look(0x4A6CC0, 0x0A1A5E, 0x264DB8, 0x5876C4, 0x142F8E), day: look(0x8B74C9, 0x1A1052, 0x5742B4, 0xE59AA0, 0x3A2388),
     rest: look(0x3F4490, 0x0B0C30, 0x2C2F86, 0x7F7CC4, 0x1A1C5E), end: look(0x5C8CDA, 0x0B2A78, 0x2F6FE0, 0x6690D6, 0x174BC4), made: look(0x62656F, 0x0A0A0E, 0xAE111E, 0x918B91, 0x1C1D24),
   };
-  const parts = Object.keys(TONES).map(k => $('.' + k)), tones = Object.values(TONES); let tone = DAY, hour = null, toned = -1, lit = false;
+  const parts = Object.keys(TONES).map(k => $('.' + k)), tones = Object.values(TONES), COLOURS = ['main', 'low', 'mid', 'high', 'glow']; const tone = {}; for (const k of COLOURS) tone[k] = [...DAY[k]]; let hour = 0, lit = false;
   // (while the way in from Home is still running, nothing heavy: the sky comes alive after it)
   let sky = null; const dawn = () => { sky = Sky.live($('.sky'), {shape: {...DAY, turn: 180, band: 1.05, depth: 1.66, relief: .6, front: 1.4}, tone: () => tone, changed: () => { Land.lite(); if (!lit) { lit = true; setTimeout(() => root.classList.add('live'), 800); } }}); }; if (window.__quiet) window.__quiet(dawn); else dawn();
-  // each part's own light is there by the time its first words are in the middle of the screen
-  const clockOf = () => { let h = 0; for (let i = 1; i < parts.length; i++) h += ease(clamp((innerHeight * 1.02 - parts[i].getBoundingClientRect().top) / (innerHeight * .72))); return h; };
-  const light = v => { v = Math.round(v * 60) / 60; if (v === toned) return; toned = v; const i = Math.min(tones.length - 2, Math.floor(v)); tone = Sky.mix(tones[i], tones[i + 1], v - i); if (sky) sky.again(); };
+  // Where each part begins is measured when the page takes its shape, and not again: asked for in the middle of a scroll it made the browser
+  // lay the page out for the answer, every frame. Each part's own light is there by the time its first words are in the middle of the screen
+  let tops = [], high = innerHeight, ys = scrollY, pace = 0; const survey = () => { const y = scrollY; high = innerHeight; tops = parts.map(e => e.getBoundingClientRect().top + y); };
+  const hourAt = y => { let h = 0; for (let i = 1; i < tops.length; i++) h += ease(clamp((high * 1.02 - tops[i] + y) / (high * .72))); return h; };
+  // The colours go straight to those of where the page is, and never through the parts between: they did, and a flick of the scrollbar ran the whole
+  // day past in a second. While the page is flung they hardly move at all, and settle where it comes to rest
+  function light(dt) {
+    const y = scrollY, h = hour = hourAt(y), i = Math.min(tones.length - 2, Math.floor(h)), f = h - i, v = dt > 0 ? Math.abs(y - ys) / high / dt : 0; ys = y; pace = Math.min(7, v > pace ? pace + (v - pace) * (1 - Math.exp(-dt * 12)) : pace * Math.exp(-dt * 1.7));
+    const k = still.matches || first ? 1 : 1 - Math.exp(-dt * lerp(6.5, .5, clamp((pace - 1.2) / 3))); let far = 0; first = false;
+    for (const n of COLOURS) for (let c = 0; c < 3; c++) { const to = lerp(tones[i][n][c], tones[i + 1][n][c], f), d = to - tone[n][c]; tone[n][c] += d * k; far = Math.max(far, Math.abs(d * (1 - k))); }
+    if (sky) sky.again(); if (far >= .0015) return true; root.style.backgroundColor = `rgb(${tone.glow.map(c => Math.round(c * 255)).join()})`; return false;      // (what is behind the sky is of its colour too, should it ever be seen)
+  }
+  let first = true;
 
   // ── the cards ──
   const ORDER = [0, 1, 5, 2, 3, 4, 6, 7], HOVER = 1.045;     // who leaves the pack first; how much larger a card is when it faces you (its picture is drawn at that size)
@@ -60,7 +72,7 @@
         if (bad.length && k > .36) continue; for (const s of set) if (!bad.includes(s)) put(s.t, s.x, s.y, s.w); break;
       }
     }
-    for (const t of T) { t.slot.style.display = t.on ? '' : 'none'; if (t.on) pose(t); see(t); } leaving(); wake();
+    for (const t of T) { t.slot.style.display = t.on ? '' : 'none'; if (t.on) pose(t); see(t); } leaving(); survey(); wake();
     function put(t, x, y, w) {
       t.on = true; t.w = w * HOVER; t.H = t.w * t.h / 372; t.home = [Math.round(x), Math.round(y)]; const S = t.slot.style; S.zIndex = ''; S.left = t.home[0] + 'px'; S.top = t.home[1] + 'px'; t.el.style.width = (t.w * FINE).toFixed(2) + 'px';
       const px = (x / W - .5) * 2, view = Math.min(H, innerHeight), py = clamp(y / view * 2 - 1, -1, 1), tall = TALL.matches; t.turn = tall ? [px * 13 * DEG, -(py - .4) * 9 * DEG] : [px * 20 * DEG, -py * 15 * DEG];
@@ -79,7 +91,7 @@
   function stand(t) { const f = clamp(t.face.at); return {x: t.x.at, y: t.y.at, rx: t.turn[1] * (1 - f) - t.lean[1].at * 5 * DEG * f, ry: -t.turn[0] * (1 - f) + t.lean[0].at * 5 * DEG * f, rz: t.roll.at, s: lerp(1 / HOVER, 1, f) * (1 - t.press.at * .025) * t.grow.at}; }
   function pose(t) { const p = stand(t); t.el.style.transform = css(t, p.x, p.y, p.rx, p.ry, p.rz, p.s); }
   // whether it is there to be seen, and the only place that is said
-  let came = false; const see = t => { t.el.style.visibility = came && t.on && !(cur && cur.it === t.it) ? 'visible' : 'hidden'; };
+  let came = false; const see = t => { t.el.style.visibility = came && t.on && !(cur && cur.t === t) ? 'visible' : 'hidden'; };
 
   // the opening: the cards come up as a pack and are dealt out. It is worked out once and handed to the browser, so nothing the
   // page is busy with can make it stumble
@@ -112,7 +124,7 @@
     el.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse') { t.over = spot(e); wake(); } }); el.addEventListener('pointerleave', () => { if (!t.hand) { t.over = null; wake(); } });
     el.addEventListener('focus', () => { if (el.matches(':focus-visible')) { t.over = [0, 0]; wake(); } }); el.addEventListener('blur', () => { t.over = null; wake(); });
     el.addEventListener('pointerdown', e => {
-      if (e.button || t.hand) return; t.ate = false; warm('s' + t.i); const touch = e.pointerType === 'touch', at = [e.clientX, e.clientY];
+      if (e.button || t.hand) return; t.ate = false; warm(t.i); const touch = e.pointerType === 'touch', at = [e.clientX, e.clientY];
       t.hand = {id: e.pointerId, touch, at, start: at, grip: spot(e), v: [0, 0], last: at, up: false, trail: [[e.timeStamp, ...at]], timer: touch ? setTimeout(lift, 230) : 0}; t.press.to = 1; wake();
     });
     // a finger that rests on a card a moment has picked it up, and may then go any way; one that moves up or down at once scrolls the page
@@ -134,74 +146,66 @@
   function cards(dt) {
     let busy = false, any = false;
     for (const t of T) {
-      if (!t.on) continue; const n = t.hand, face = !!(t.over || n) && cur === null; t.face.to = face ? 1 : 0; t.lean[0].to = face && t.over && !still.matches ? t.over[0] : 0; t.lean[1].to = face && t.over && !still.matches ? t.over[1] : 0;
+      if (!t.on || (t.rest && !t.hand && !t.over)) continue; t.rest = false; const n = t.hand, face = !!(t.over || n) && cur === null; t.face.to = face ? 1 : 0; t.lean[0].to = face && t.over && !still.matches ? t.over[0] : 0; t.lean[1].to = face && t.over && !still.matches ? t.over[1] : 0;
       if (n && n.up) {
         const o = t.bob.getBoundingClientRect(), g = 1 - Math.exp(-dt * 12); t.x.rest(n.at[0] + n.off[0] - o.left); t.y.rest(n.at[1] + n.off[1] - o.top);
         if (dt > 0) for (const i of [0, 1]) { n.v[i] += ((n.at[i] - n.last[i]) / dt - n.v[i]) * g; n.last[i] = n.at[i]; }
         t.roll.to = still.matches ? 0 : clamp((n.grip[0] * n.v[1] - n.grip[1] * n.v[0]) / 4200, -.16, .16) + clamp(n.v[0] / 12000, -.06, .06); busy = any = true;
       }
       const S = springs(t), free = t.slot.classList.contains('free'); if (free && !n) { const g = gone(t); t.x.to = g.x; t.y.to = g.y; t.grow.to = g.s; }       // let go while the page is further on: it goes to where it would be by now
-      if (!n && S.every((s, i) => s.still(i < 2 ? .06 : .0006))) { if (free) { t.slot.classList.remove('free'); t.x.rest(0); t.y.rest(0); t.grow.rest(1); leaving(); } S.forEach(s => s.rest(s.to)); if (t.slot.style.zIndex) t.slot.style.zIndex = ''; } else { S.forEach(s => s.step(dt)); busy = true; if (t.slot.style.zIndex) any = true; }
+      if (!n && S.every((s, i) => s.still(i < 2 ? .06 : .0006))) { if (free) { t.slot.classList.remove('free'); t.x.rest(0); t.y.rest(0); t.grow.rest(1); leaving(); } S.forEach(s => s.rest(s.to)); t.rest = true; if (t.slot.style.zIndex) t.slot.style.zIndex = ''; } else { S.forEach(s => s.step(dt)); busy = true; if (t.slot.style.zIndex) any = true; }
       pose(t);
     }
     if (any !== loose) { loose = any; hero.style.zIndex = any ? 20 : ''; if (sky) sky.hold(any); } return busy;
   }
 
   // ── something opened in place ──
-  // What is pressed makes the journey itself: a card from the landing to where it lives on the app's screen, an alert to the top
-  // of the phone, where a phone shows it. Under it the panel grows from its shape to the whole box, on one spring, M: at 0 the
-  // picture is the page as it was, at 1 the whole box. Both ends are read afresh every frame, so it can turn back at any moment.
-  // The panel is one full layer with one clip: no box changes its size while it grows.
-  const DECK = T.map((t, i) => ({key: 's' + i, el: t.el, near: .95, on: () => t.on, size: () => [t.w * FINE, t.H * FINE], place: () => ({x: 206, y: t.top + t.h / 2, w: 372}), low: t.top + t.h, back: () => pose(t),
-      at() { const o = t.bob.getBoundingClientRect(), g = t.slot.classList.contains('free') ? 1 : gone(t).s, q = stand(t), s = q.s * g; return {...q, x: o.left + q.x * g, y: o.top + painted() + q.y * g, w: t.w * s, h: t.H * s, rad: t.w * s * .07, o: 1}; },
-      copy() { const i = document.createElement('i'); fly.style.setProperty('--ry', (7.2 * 372 / t.h).toFixed(2) + '%'); return [i, $('img', t.el).cloneNode()]; }})); T.forEach((t, i) => { t.it = DECK[i]; });
-  const sheet = $('.sheet'), box = $('.box'), win = $('.win'), inside = $('.box .body'), fly = $('.fly'), dim = $('.sheet > .dim'), shut = $('.x', box), steps_ = $('.step', box), M = new Spring(19, .96), warmed = new Map(); let cur = null, B = null, home = null, said = null, F = [1, 1], busy = false;
+  // The card that is pressed makes the journey itself, from the landing to where it lives on the app's screen. The panel comes with it: on a
+  // phone up from the foot of the screen, on a computer out of the card's own place. Three finished layers (the dark behind, the panel, the
+  // card), each moved by the browser itself from where it was to where it will be, on one spring; the page's thread only starts them.
+  // (Before, one shape was cut afresh every frame and everything in it painted again: smooth on a computer, 17 pieces of the page a frame
+  // on a phone.) Under the card its place on the screen is kept empty until it lands, so there is never a second one of it.
+  const sheet = $('.sheet'), box = $('.box'), win = $('.win'), inside = $('.box .body'), fly = $('.fly'), dim = $('.sheet > .dim'), warmed = new Map(); let cur = null, home = null, busy = false, moves = [], way = 0;
   const quiet = on => { [$('main'), $('.top'), keep].forEach(e => { e.inert = on; }); setTimeout(() => document.dispatchEvent(new Event('land:quiet')), on ? 0 : 500); };      // and what plays by itself waits
   // the very picture that will be shown is fetched and unpacked beforehand, and kept: a copy of it would be unpacked again, and come late
-  function warm(key) { let m = warmed.get(key); if (m) return m; const s = $('img', $('#' + key).content); m = document.importNode(s, true); warmed.set(key, m); if (m.decode) m.decode().catch(() => {}); return m; }
-  const flyOff = () => { fly.style.visibility = 'hidden'; };
-  function copy(it) { F = it.size(); fly.replaceChildren(...it.copy()); fly.style.width = F[0] + 'px'; fly.style.visibility = 'visible'; }
-  function fill(it) {
-    inside.replaceChildren($('#' + it.key).content.cloneNode(true)); $('.sc img', inside).replaceWith(warm(it.key)); box.setAttribute('aria-label', $('h2', inside).textContent); const ph = $('.ph', inside); const at = it.place(); B = box.getBoundingClientRect(); ph.style.removeProperty('--w');
-    if (TALL.matches) { const top = ph.getBoundingClientRect().top - B.top, w = (B.height - top - 22) / (it.low * .934 / 412 + .033); ph.style.setProperty('--w', clamp(w, 170, Math.min(sheet.clientWidth * .74, 330 + Math.max(0, sheet.clientWidth - 500) * .35)) + 'px'); }
-    const tx = $('.tx', inside), t = tx.getBoundingClientRect(), g = document.createRange(); let end = 0; for (const e of $$('h2 span, p', tx)) { g.selectNodeContents(e.firstChild); for (const q of g.getClientRects()) end = Math.max(end, q.right); } said = {x: t.left - B.left, y: t.top - B.top, w: end - t.left, h: t.height};
-    const r = $('.sc', inside).getBoundingClientRect(), k = r.width / 412, p = ph.getBoundingClientRect(); ph.style.transformOrigin = `${r.left + at.x * k - p.left}px ${r.top + at.y * k - p.top}px`; home = {x: r.left + at.x * k, y: r.top + at.y * k, w: at.w * k}; home.aside = home.x - p.left; home.up = home.y - p.top; if (cur) cur.clear = 0;
+  function warm(i) { let m = warmed.get(i); if (m) return m; const s = $('img', $('#s' + i).content); m = document.importNode(s, true); warmed.set(i, m); if (m.decode) m.decode().catch(() => {}); return m; }
+  // the spring, once, as the browser's own easing; and the same for going home, which has less far to swing
+  const eased = (p, give, long) => { const s = new Spring(p, give), o = [0]; s.to = 1; for (let i = 1; i <= 48; i++) { s.step(long / 48); o.push(+s.at.toFixed(4)); } o[48] = 1; return `linear(${o.join(',')})`; }, OPEN = [520, eased(13.5, .92, .52)], HOME = [400, eased(15.5, 1, .4)];
+  function fill(t) {
+    inside.replaceChildren($('#s' + t.i).content.cloneNode(true)); const m = warm(t.i); $('.sc img', inside).replaceWith(m); box.setAttribute('aria-label', $('h2', inside).textContent); const ph = $('.ph', inside), B = box.getBoundingClientRect(), low = t.top + t.h; ph.style.removeProperty('--w');
+    if (TALL.matches) { const top = ph.getBoundingClientRect().top - B.top, w = (B.height - top - 22) / (low * .934 / 412 + .033); ph.style.setProperty('--w', Math.floor(clamp(w, 170, Math.min(sheet.clientWidth * .74, 330 + Math.max(0, sheet.clientWidth - 500) * .35))) + 'px'); }
+    const sc = $('.sc', inside), r = sc.getBoundingClientRect(), k = r.width / 412; home = {x: r.left + 206 * k, y: r.top + (t.top + t.h / 2) * k, w: 372 * k}; home.box = [B.left + B.width / 2, B.top + B.height / 2, B.width, B.height];
+    const gap = document.createElement('i'); gap.className = 'gap'; gap.style.cssText = `left:${19.4 * k}px;width:${373.2 * k}px;top:${(t.top - .6) * k}px;height:${(t.h + 1.2) * k}px;border-radius:${26 * k}px`; m.after(gap);
   }
+  // where the card is on the page now, as what flies must be drawn to lie exactly on it
+  const place = t => { const o = t.bob.getBoundingClientRect(), g = t.slot.classList.contains('free') ? 1 : gone(t).s, q = stand(t), s = q.s * g; const as = v => +v.toFixed(2);      // (rounded as pose rounds it, or its edges are drawn a hair apart)
+    return `translate3d(${o.left + as(q.x * g - t.w * FINE / 2)}px,${o.top + painted() + as(q.y * g - t.H * FINE / 2)}px,0) perspective(1100px) rotateZ(${q.rz.toFixed(5)}rad) rotateX(${q.rx.toFixed(5)}rad) rotateY(${q.ry.toFixed(5)}rad) scale(${(s / FINE).toFixed(5)})`; };
+  const landed = t => `translate3d(${(home.x - t.w * FINE / 2).toFixed(2)}px,${(home.y - t.H * FINE / 2).toFixed(2)}px,0) perspective(1100px) rotateZ(0rad) rotateX(0rad) rotateY(0rad) scale(${(home.w / (t.w * FINE)).toFixed(5)})`;
+  function copy(t) { const i = document.createElement('i'), m = $('img', t.el).cloneNode(); m.decoding = 'sync'; fly.style.setProperty('--ry', (7.2 * 372 / t.h).toFixed(2) + '%'); fly.replaceChildren(i, m); fly.style.width = t.w * FINE + 'px'; }
+  // the panel at the start of its way: under the foot of the screen, or small in the card's own place
+  const under = t => { if (TALL.matches) return ['translate3d(0,102%,0)', 1]; const o = t.bob.getBoundingClientRect(), s = clamp(t.w * gone(t).s / home.box[2] * 1.15, .2, .6); return [`translate3d(${(o.left - home.box[0]).toFixed(1)}px,${(o.top + painted() - home.box[1]).toFixed(1)}px,0) scale(${s.toFixed(4)})`, 0]; };
+  // all of it, one way or the other, from wherever it is
+  function go(on, done) {
+    const {t} = cur, [long, easing] = on ? OPEN : HOME, now = moves.length ? {win: getComputedStyle(win), fly: getComputedStyle(fly), dim: getComputedStyle(dim), i: getComputedStyle(fly.firstChild)} : null, was = now && {w: [now.win.transform, now.win.opacity], f: now.fly.transform, d: now.dim.opacity, i: now.i.opacity}, [away, seen] = under(t), o = {duration: still.matches ? 1 : long, easing, fill: 'both'}, plain = {...o, easing: 'cubic-bezier(.3,0,.3,1)'};
+    moves.forEach(a => a.cancel()); const A = was || (on ? {w: [away, seen], f: place(t), d: 0, i: 1} : {w: ['none', 1], f: landed(t), d: 1, i: 0}), Z = on ? {w: ['none', 1], f: landed(t), d: 1, i: 0} : {w: [away, seen], f: place(t), d: 0, i: 1}; way = on ? 1 : -1;
+    moves = [win.animate([{transform: A.w[0]}, {transform: Z.w[0]}], o), fly.animate([{transform: A.f}, {transform: Z.f}], o), dim.animate([{opacity: A.d}, {opacity: Z.d}], plain), fly.firstChild.animate([{opacity: A.i}, {opacity: Z.i}], plain)];
+    if (!TALL.matches) moves.push(win.animate(on ? [{opacity: A.w[1]}, {opacity: 1, offset: .3}, {opacity: 1}] : [{opacity: A.w[1]}, {opacity: 1, offset: .45}, {opacity: 0}], {...o, easing: 'linear'}));
+    const mine = moves; Promise.all(mine.map(a => a.finished)).then(() => { if (moves === mine) done(); }, () => {});
+  }
+  const rest = () => { moves.forEach(a => a.cancel()); moves = []; way = 0; };
   function openSheet(i) {
-    const it = DECK[i]; if (cur || !it) return; dealt(); warm(it.key); cur = {i, it}; sheet.hidden = false; fill(it); copy(it); quiet(true); $('h2', inside).focus({preventScroll: true}); T.forEach(t => { t.over = null; }); if (sky) sky.hold(true);
-    M.rest(0); M.to = 1; if (still.matches) M.rest(1); drawSheet(); T.forEach(see); wake();
+    const t = T[i]; if (cur || !t || !t.on) return; dealt(); cur = {i, t}; hero.classList.add('held'); sheet.hidden = false; sheet.classList.add('on'); fill(t); copy(t); T.forEach(o => { o.over = null; }); if (sky) sky.hold(true);
+    go(true, () => { quiet(true); $('h2', inside).focus({preventScroll: true}); const m = $('.sc img', inside), show = () => { if (cur && !way) { sheet.classList.add('in'); } }; fly.style.transform = landed(t); fly.firstChild.style.opacity = 0; rest(); sheet.classList.add('open'); (m.complete && m.naturalWidth ? Promise.resolve() : m.decode ? m.decode().catch(() => {}) : Promise.resolve()).then(show); });
+    see(t); wake();
   }
-  function closeSheet() { if (!cur || !M.to) return; copy(cur.it); M.to = 0; if (still.matches) M.rest(0); quiet(false); if (sky) sky.hold(true); wake(); }
-  // where everything is at u: what flies (x, y, w), the panel (L, R, Y, Z), the words (left, top, k), the phone's size (grown)
-  function way(it, f, u) {
-    const tall = TALL.matches, x = lerp(f.x, home.x, u), y = lerp(f.y, home.y, u), w = lerp(f.w, home.w, u), q = ease(clamp(u)), h = w * f.h / f.w, fw = w * it.near, fh = h * (it.near - .02);
-    const L = lerp(x - fw / 2, B.left, q), R = lerp(x + fw / 2, B.right, q), Y = lerp(y - fh / 2, B.top, q), Z = lerp(y + fh / 2, B.bottom, q), k = (R - L) / B.width, left = L + said.x * k, top = tall ? Y + said.y * k : (Y + Z) / 2 + (said.y - B.height / 2) * k;
-    return {x, y, w, h, L, R, Y, Z, k, left, top, grown: w / home.w};
-  }
-  // the moment the phone is out of the words' way: they come in then, never from under it
-  function clearOf(it, f) { for (let u = .45; u < .9; u += .02) { const g = way(it, f, u); if (TALL.matches ? g.top + said.h * g.k < g.y - home.up * g.grown - 4 : g.left + said.w * g.k < g.x - home.aside * g.grown - 8) return u; } return .9; }
-  function drawSheet() {
-    const {it} = cur, u = M.at, c = clamp(u), f = it.at(), tall = TALL.matches, {x, y, w, L, R, Y, Z, k, left, top, grown} = way(it, f, u);
-    // the panel hugs what flies, wherever that is, and grows out from under it
-    const rad = lerp(f.rad, tall ? 32 : 40, c), flat = tall ? rad * (1 - c) : rad;
-    win.style.clipPath = `inset(${Y.toFixed(2)}px ${(sheet.clientWidth - R).toFixed(2)}px ${(sheet.clientHeight - Z).toFixed(2)}px ${L.toFixed(2)}px round ${rad.toFixed(1)}px ${rad.toFixed(1)}px ${flat.toFixed(1)}px ${flat.toFixed(1)}px)`;
-    win.style.opacity = clamp(u / .06); dim.style.opacity = c;
-    const v = clamp((u - .45) / .45), words = $('.tx', inside), ph = $('.ph', inside); ph.style.opacity = clamp((u - .12) / .5); if (u < .45) cur.clear = 0; else if (!cur.clear) cur.clear = clearOf(it, f);
-    // what is on the panel keeps to its edges while it grows: nothing is ever cut by one
-    words.style.opacity = u < .45 ? 0 : clamp((u - cur.clear) / Math.min(.35, .985 - cur.clear)); words.style.transform = u === 1 ? '' : `translate(${(left - B.left - said.x).toFixed(1)}px,${(top - B.top - said.y).toFixed(1)}px) scale(${k.toFixed(4)})`;
-    for (const [e, dx, dy] of [[shut, R - B.right, Y - B.top], [steps_, L - B.left, tall ? Y - B.top : Z - B.bottom]]) { e.style.opacity = v; e.style.transform = u === 1 ? '' : `translate(${dx.toFixed(1)}px,${dy.toFixed(1)}px)`; }
-    // the phone is fast to what flies: it comes in round it, wherever that is, and the two are never seen apart
-    const turn = f.rx || f.ry || f.rz ? `perspective(1100px) rotateZ(${f.rz * (1 - u)}rad) rotateX(${f.rx * (1 - u)}rad) rotateY(${f.ry * (1 - u)}rad)` : '';
-    fly.style.opacity = lerp(f.o, 1, clamp(u * 5));
-    fly.style.transform = `translate3d(${x - F[0] / 2}px,${y - F[1] / 2}px,0) ${turn} scale(${w / F[0]})`; if (fly.firstChild) fly.firstChild.style.opacity = 1 - c;
-    ph.style.transform = u === 1 ? '' : `translate3d(${x - home.x}px,${y - home.y}px,0) ${turn} scale(${grown})`;
-    if (M.to === 1 && u === 1) { const m = $('.sc img', inside); if (m.complete && m.naturalWidth) flyOff(); if (sky) sky.hold(false); }
-    if (M.to === 0 && u === 0) { cur = null; it.back(); T.forEach(see); sheet.hidden = true; inside.replaceChildren(); fly.replaceChildren(); if (sky) sky.hold(false); if (document.activeElement === document.body) { it.el.focus({preventScroll: true}); if (!it.el.matches(':focus-visible')) T.forEach(t => { t.over = null; }); } }
+  function closeSheet() {
+    if (!cur || way < 0) return; const {t} = cur; if (!moves.length) copy(t); sheet.classList.remove('in', 'open'); fly.style.transform = '';
+    go(false, () => { cur = null; see(t); quiet(false); requestAnimationFrame(() => { rest(); sheet.hidden = true; sheet.classList.remove('on'); inside.replaceChildren(); fly.replaceChildren(); hero.classList.remove('held'); if (sky) sky.hold(false); }); if (document.activeElement === document.body || sheet.contains(document.activeElement)) { t.el.focus({preventScroll: true}); if (!t.el.matches(':focus-visible')) T.forEach(o => { o.over = null; }); } });
   }
   function step(by) {
-    if (!cur || !M.to || busy) return; busy = true; let to = cur.i; do to = (to + by + DECK.length) % DECK.length; while (!DECK[to].on()); warm(DECK[to].key); M.rest(1); drawSheet(); flyOff();
+    if (!cur || way || busy) return; busy = true; let to = cur.i; do to = (to + by + T.length) % T.length; while (!T[to].on); warm(to);
     inside.animate([{transform: 'none', opacity: 1}, {transform: `translateX(${-by * 34}px)`, opacity: 0}], {duration: still.matches ? 1 : 130, easing: 'cubic-bezier(.4,0,1,1)', fill: 'forwards'}).finished.then(a => {
-      a.cancel(); if (cur) { const it = DECK[to]; cur.it.back(); cur = {i: to, it}; T.forEach(see); fly.replaceChildren(); fill(it); drawSheet(); flyOff(); inside.animate([{transform: `translateX(${by * 54}px)`, opacity: 0}, {transform: 'none', opacity: 1}], {duration: still.matches ? 1 : 340, easing: 'cubic-bezier(.15,.9,.25,1)'}); $('h2', inside).focus({preventScroll: true}); } busy = false;
+      a.cancel(); if (cur) { const old = cur.t; cur = {i: to, t: T[to]}; see(old); see(cur.t); fill(cur.t); inside.animate([{transform: `translateX(${by * 54}px)`, opacity: 0}, {transform: 'none', opacity: 1}], {duration: still.matches ? 1 : 340, easing: 'cubic-bezier(.15,.9,.25,1)'}); $('h2', inside).focus({preventScroll: true}); } busy = false;
     });
   }
   $('.x', box).onclick = closeSheet; dim.onclick = closeSheet; $$('[data-step]', box).forEach(b => { b.onclick = () => step(+b.dataset.step); });
@@ -235,28 +239,26 @@
   let raf = 0, last = 0;
   function wake() { if (!raf) raf = requestAnimationFrame(frame); }
   function frame(ms) {
-    raf = 0; const dt = Math.min(.05, last ? (ms - last) / 1000 : 0); last = ms; let more = cards(dt); leaving();
-    // however the page is flung, the light goes from day to night in no less than a breath
-    const h = clockOf(); hour = hour === null || still.matches ? h : hour + clamp((h - hour) * (1 - Math.exp(-dt * 7)), -dt * 7, dt * 7); if (Math.abs(h - hour) < .004) hour = h; light(hour); more = more || hour !== h;
-    if (cur) { M.step(dt); if (M.still(.0001)) M.rest(M.to); drawSheet(); more = more || (cur && (M.at !== M.to || (M.to === 1 && fly.style.visibility !== 'hidden'))); }
+    raf = 0; const dt = Math.min(.05, last ? (ms - last) / 1000 : 0); last = ms; let more = cards(dt); leaving(); more = light(dt || 1 / 60) || more;
     if (pressed) { G.step(dt); if (G.still(.0015)) G.rest(G.to); drawPass(); more = more || (pressed && G.at !== G.to); }
     if (more && !document.hidden) wake(); else last = 0;
   }
   // the small button stands in for the large one wherever that isn't on screen; it keeps out of the way of his card
-  const near = new Map(), large = [$('.get', mid), $('.end .get'), $('.made footer')], seeing = new IntersectionObserver(es => { es.forEach(e => near.set(e.target, e.isIntersecting)); keep.classList.toggle('on', ![...near.values()].some(Boolean)); }, {rootMargin: '-10px 0px'}); large.forEach(b => seeing.observe(b));
+  const near = new Map(), large = [$('.get', mid), $('.end .get'), $('.made .get'), $('.made footer')], seeing = new IntersectionObserver(es => { es.forEach(e => near.set(e.target, e.isIntersecting)); keep.classList.toggle('on', ![...near.values()].some(Boolean)); }, {rootMargin: '-10px 0px'}); large.forEach(b => seeing.observe(b));
   new IntersectionObserver(es => hero.classList.toggle('away', !es[0].isIntersecting)).observe(hero);
   addEventListener('scroll', wake, {passive: true}); document.addEventListener('visibilitychange', () => { last = 0; wake(); }); let wide = 0;
-  const again = () => { if (stage.clientWidth !== wide || !TALL.matches) { wide = stage.clientWidth; layout(); } if (cur) { fill(cur.it); drawSheet(); } wake(); };
+  const again = () => { if (stage.clientWidth !== wide || !TALL.matches) { wide = stage.clientWidth; layout(); } else survey(); if (cur) { if (way) { rest(); sheet.classList.add('open', 'in'); } fill(cur.t); } wake(); };
+  new ResizeObserver(() => { survey(); wake(); }).observe($('main'));
   addEventListener('resize', () => { again(); if (pressed) { card.style.cssText = 'left:0;top:0;width:100%;height:100%'; measurePass(); drawPass(); } }); TALL.addEventListener('change', () => { wide = 0; again(); }); if (document.fonts) document.fonts.ready.then(() => { wide = 0; again(); });
 
   document.addEventListener('card:out', () => { if (sky) sky.hold(2); }); document.addEventListener('card:home', () => { if (sky) sky.hold(0); });      // the hand has all of the device
 
-  const Land = window.__land = {T, get sky() { return sky; }, M, openSheet, still, TALL, clamp, lerp, $, $$, D, wake, lite: () => root.classList.toggle('lite', !!sky && sky.step > 2), at(u) { M.rest(u); if (cur) drawSheet(); }, passAt(u) { G.rest(u); if (pressed) drawPass(); }, G, wide: wide_, get busy() { return !!(cur || pressed); }, get shown() { return cur ? cur.i : null; }, get dealing() { return dealing.length > 0; }, get pass() { return G.at; }, get hour() { return hour; }, get beat() { return sky && sky.beat; }};
+  const Land = window.__land = {T, get sky() { return sky; }, openSheet, closeSheet, still, TALL, clamp, lerp, $, $$, D, wake, tone, lite: () => root.classList.toggle('lite', !!sky && sky.step > 2), at(u) { moves.forEach(a => { a.pause(); a.currentTime = u * a.effect.getComputedTiming().endTime; }); }, on() { moves.forEach(a => a.play()); }, get way() { return way; }, get open() { return !!cur && !way && sheet.classList.contains('in'); }, passAt(u) { G.rest(u); if (pressed) drawPass(); }, G, wide: wide_, get busy() { return !!(cur || pressed); }, get shown() { return cur ? cur.i : null; }, get dealing() { return dealing.length > 0; }, get pass() { return G.at; }, get hour() { return hour; }, get beat() { return sky && sky.beat; }};
   // the landing begins when all it is made of is there: the lettering, as the cards keep clear of the words, and the cards' own pictures.
   // Until then there is the sky and the words, and nothing else. A slow line waits six seconds at most
   // (come from Home, whose pictures these are: they are there at once, as they are what flew in)
   const arrived = root.classList.contains('arrived'); if (arrived) { came = true; T.forEach(t => { $('img', t.el).decoding = 'sync'; t.el.dataset.fine = FINE; }); }
   wide = stage.clientWidth; layout(); const ready = Promise.all([document.fonts ? document.fonts.ready : 0, ...T.filter(t => t.on).map(t => { const m = $('img', t.el); return m.decode ? m.decode().catch(() => {}) : 0; })]);
   Promise.race([ready, new Promise(r => setTimeout(r, 6000))]).then(() => { wide = stage.clientWidth; layout(); open(); });
-  addEventListener('load', () => (window.requestIdleCallback || (f => setTimeout(f, 600)))(() => { if (!Sky.LITTLE && !(navigator.connection && navigator.connection.saveData)) T.forEach(t => t.on && warm('s' + t.i)); }));
+  addEventListener('load', () => (window.requestIdleCallback || (f => setTimeout(f, 600)))(() => { if (!Sky.LITTLE && !(navigator.connection && navigator.connection.saveData)) T.forEach(t => t.on && warm(t.i)); }));
 })();

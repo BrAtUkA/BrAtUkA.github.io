@@ -6,6 +6,7 @@
      Sky.painter(canvas)   null without WebGL2, else {draw(look, seconds, w, h, dpr, touch), lost()}; draw says whether
                            there was anything to draw with yet. over: a shader of what lies on the sky (his card). The sky is then drawn aside, and again only
                            when it has moved on; `over` reads it as u_sheet, and one of its own pictures (picture({name: canvas})) as u_ink
+     Sky.live(canvas, …)   the sky behind a page (further down)
      new Sky.Touch()       the pointer as the sky feels it: step(dt, target or null) */
 (() => {
   const hex = c => [c >> 16 & 255, c >> 8 & 255, c & 255].map(v => v / 255);
@@ -175,7 +176,7 @@ void main() {
       gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
       P = {clouds: program(CLOUDS), sky: program(SKY), brush: texture(258, 258, brush, gl.LINEAR), grain: texture(256, 256, grain, gl.NEAREST)}; fbo = gl.createFramebuffer(); sheetAt = ''; if (over) { P.over = program(over); sheet = null; sheetFbo = gl.createFramebuffer(); } if (drawing) show(drawing);
     }
-    function show(c) { drawing = c; if (!P) return; for (const k in c) { const t = P['ink_' + k] = P['ink_' + k] || texture(1, 1, null, gl.LINEAR); gl.bindTexture(gl.TEXTURE_2D, t); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, c[k]); gl.generateMipmap(gl.TEXTURE_2D); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); if (sharp) gl.texParameterf(gl.TEXTURE_2D, sharp.TEXTURE_MAX_ANISOTROPY_EXT, 4); } }
+    function show(c) { drawing = {...drawing, ...c}; if (!P) return; for (const k in c) { const t = P['ink_' + k] = P['ink_' + k] || texture(1, 1, null, gl.LINEAR); gl.bindTexture(gl.TEXTURE_2D, t); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, c[k]); gl.generateMipmap(gl.TEXTURE_2D); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); if (sharp) gl.texParameterf(gl.TEXTURE_2D, sharp.TEXTURE_MAX_ANISOTROPY_EXT, 4); } }
     try { build(); } catch (e) { console.warn('sky', e.message); return null; }
     canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); P = null; }); canvas.addEventListener('webglcontextrestored', () => { try { build(); } catch (e) {} });
     return {
@@ -213,49 +214,87 @@ void main() {
       this.here += ((to ? 1 : 0) - this.here) * (1 - Math.exp(-dt * (to ? 6 : 1.6)));
     }
   }
-  // A sky that lives on the page. Learnt the hard way (26 Dec 2026): two looks may differ in colour only. Their shapes,
-  // zooms, turns and speeds were blended once, and the sky raced and swung as the page was scrolled. So here one shape is
-  // given for good, one clock runs at one pace whatever the page does, and `tone` alone changes with the scroll.
-  //   live(canvas, {shape, tone: () => look, part: () => 0 to 1, eye: () => [x, y], only, pace, ahead, shown: () => bool, changed: () => {}})
-  // What it costs is measured, not guessed: a frame is late when it takes half as long again as the screen's own beat, and a
-  // third of a second of late frames takes it one step down the ladder. Each step is less of what can't be missed: fewer
-  // pictures a second first (nothing in it moves faster than a few pixels a second), then a softer picture. On the last ones
-  // it stands still while something else moves (`hold`; hold(2) is for any device). Ten good seconds take it one step back up, twice at most, so that it
-  // never see-saws. A phone with little memory starts half way down. Out of view, or in a hidden tab, it rests; with less
-  // movement asked for it stands still.
-  const TONES = ['main', 'low', 'mid', 'high', 'glow'];
-  const LADDER = [{q: 1, every: 24}, {q: 1, every: 32}, {q: .8, every: 32}, {q: .66, every: 40, rest: true}, {q: .52, every: 50, rest: true}, {q: .4, every: 66, rest: true}];
-  const LITTLE = /Android|iPhone|iPad/i.test(navigator.userAgent) && (navigator.deviceMemory || 8) <= 4;
+  // ── a sky that lives on the page ──
+  // Learnt the hard way (26 Dec 2026): two looks may differ in colour only. Their shapes, zooms, turns and speeds were blended once,
+  // and the sky raced and swung as the page was scrolled. So one shape is given for good, one clock runs at one pace whatever the page
+  // does, and `tone` alone changes with the scroll.
+  //   live(canvas, {shape, tone: () => look, pace, ahead, changed: () => {}})
+  // Learnt on his Pixel (27 Dec 2026): drawn whole for every picture it took most of what the phone had, and made up for it by going
+  // softer in the middle of a scroll, which was seen. What is in the sky moves a few points a second; its colours are the same five
+  // everywhere. So the two are drawn apart. Where the clouds are, as how much of each colour every point has, is drawn five times a
+  // second, a strip at a time between two such pictures; what is shown is the way from one to the next, coloured: four look-ups a point.
+  // It never changes its size, so nothing it does to save work can be seen: where frames come late it is only shown less often.
+  const HEAD = SKY.slice(0, SKY.indexOf('void main() {')).replace('out vec4 o;', 'layout(location = 0) out vec4 o; layout(location = 1) out vec4 o2;');
+  const SHAPE = HEAD + `float dither(float k) { return (fract(52.9829189 * fract(dot(gl_FragCoord.xy + k * 5.588, vec2(.06711056, .00583715)))) - .5) / 255.; }
+void main() {
+  vec2 at = vec2(gl_FragCoord.x, u_top - gl_FragCoord.y) / u_dpr;
+  vec3 bend = (textureLod(u_clouds, clamp(u_bendAt.xy + at * u_bendAt.zw, u_bendIn.xy, u_bendIn.zw), 0.).rgb - .5) / .45;
+  vec2 uv = u_from + u_across * at.x + u_down * at.y + vec2(bend.x * 2., bend.y) * u_warp;
+  uv += (brush(uv * 18. + vec2(24.91, 0.), u_brushA) + brush(uv * 39.6 + vec2(19.94, 0.), u_brushB) * .5) * .02; uv.y -= .09;
+  vec2 g = fract(uv * 2.5); vec3 d = (mix(textureLod(u_grain, g, 0.).rgb, textureLod(u_grain, vec2(g.x, 1. - g.y), 0.).brg, u_flip) - .5) * .014;
+  float lA = masks(uv + d.r * 2.).r, lB = masks(uv + d.r + d.g).g, lC = masks(uv + d.r + d.b).b;
+  float lit = (textureLod(u_clouds, clamp(u_litAt.xy + uv * u_litAt.zw, u_litIn.xy, u_litIn.zw), 0.).r * 2. - 1.) * u_relief * lA * lB, up = max(0., lit) * .55;
+  // the sky's colour is a mixture of its five, one after another; this is how much of each there is in the end (low is what is left), and how far in shade it is
+  float D = smoothstep(-.35, .6, bend.z) * (1. - lA), M = min(1., lA * (1. - lB) * u_front), H = lA * lB, under = (1. - M) * (1. - H), first = .42 * lA;
+  vec4 w = vec4((1. - first) * under * D, first * under + H * lC, M * (1. - H), H * (1. - lC)) * (1. - up); w.a += up;
+  o = w + vec4(dither(0.), dither(1.), dither(2.), dither(3.)); o2 = vec4(max(0., -lit) + dither(4.), 0., 0., 1.);
+}`;
+  const TONE = `#version 300 es
+precision highp float; uniform sampler2D u_a, u_b, u_a2, u_b2; uniform float u_f; uniform vec3 u_main, u_low, u_mid, u_high, u_glow; out vec4 o;
+void main() {
+  ivec2 p = ivec2(gl_FragCoord.xy); vec4 w = mix(texelFetch(u_a, p, 0), texelFetch(u_b, p, 0), u_f); float n = mix(texelFetch(u_a2, p, 0).r, texelFetch(u_b2, p, 0).r, u_f);
+  vec3 col = w.r * u_glow + w.g * u_main + w.b * u_mid + w.a * u_high + max(0., 1. - w.r - w.g - w.b - w.a) * u_low; col *= 1. - n + n * u_main;
+  o = vec4(col + (fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715)))) - .5) / 255., 1.);
+}`;
+  const LITTLE = /Android|iPhone|iPad/i.test(navigator.userAgent) && (navigator.deviceMemory || 8) <= 4, PHONE = /Android|iPhone|iPad/i.test(navigator.userAgent), SPAN_MS = 200, PACES = [33, 50, 66, 100];
   function live(canvas, o) {
-    const P = painter(canvas, {parts: !!(o.part || o.only)}); if (!P) { canvas.classList.add('none'); return null; }
-    const still = matchMedia('(prefers-reduced-motion: reduce)'); let step = LITTLE ? 3 : 0, clock = o.ahead || 0, raf = 0, last = 0, drawn = 0, w = 0, h = 0, seen = true, first = false, late = 0, good = 0, ups = 0, dirty = true, held = 0, beat = 16.7, gaps = [], settle = 0, blank = true;
-    const R = () => LADDER[step];
-    const size = () => { w = canvas.clientWidth; h = canvas.clientHeight; const d = Math.min(devicePixelRatio || 1, 2) * R().q, W = Math.max(1, Math.round(w * d)), H = Math.max(1, Math.round(h * d)); if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; dirty = blank = true; } };
-    const look = () => { const t = o.tone(), L = {...o.shape}; for (const k of TONES) L[k] = t[k]; return L; };
-    const to = (n, ms) => { step = n; late = good = 0; settle = ms + 700; size(); if (dirty) paint(ms); if (o.changed) o.changed(); };
+    const gl = canvas.getContext('webgl2', {antialias: false, alpha: false, depth: false, stencil: false, powerPreference: 'low-power', desynchronized: false}); if (!gl) { canvas.classList.add('none'); return null; }
+    const still = matchMedia('(prefers-reduced-motion: reduce)'), later = gl.getExtension('KHR_parallel_shader_compile');
+    let P = null, w = 0, h = 0, step = LITTLE ? 1 : 0, clock = o.ahead || 0, last = 0, seen = true, first = false, held = 0, dirty = true, raf = 0, timer = 0, late = 0, good = 0, due = 0, small = null, tw = 0, th = 0, maps = null, at = 0, done = 0, S = [];
+    const program = frag => { const p = gl.createProgram(), hs = [[gl.VERTEX_SHADER, VERT], [gl.FRAGMENT_SHADER, frag]].map(([t, s]) => { const x = gl.createShader(t); gl.shaderSource(x, s); gl.compileShader(x); gl.attachShader(p, x); return x; }); gl.bindAttribLocation(p, 0, 'p'); gl.linkProgram(p); let ok = 0; const u = {}; return {p, u, ready() { if (ok) return ok > 0; if (later && !gl.getProgramParameter(p, later.COMPLETION_STATUS_KHR)) return false; if (!gl.getProgramParameter(p, gl.LINK_STATUS)) { ok = -1; if (!gl.isContextLost()) console.warn('sky', hs.map(x => gl.getShaderInfoLog(x)).join(' ')); return false; } for (let i = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS) - 1; i >= 0; i--) { const n = gl.getActiveUniform(p, i).name; u[n] = gl.getUniformLocation(p, n); } ok = 1; return true; }, set(v) { for (const k in v) { const l = u['u_' + k]; if (l === undefined) continue; const x = v[k]; if (typeof x === 'number') gl.uniform1f(l, x); else gl['uniform' + x.length + 'fv'](l, x); } }}; };
+    const texture = (a, b, data, filter, kind = gl.RGBA8, form = gl.RGBA) => { const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); gl.texImage2D(gl.TEXTURE_2D, 0, kind, a, b, 0, form, gl.UNSIGNED_BYTE, data); for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, k, gl.CLAMP_TO_EDGE); for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, k, filter); return t; };
+    const bind = (P_, list) => list.forEach(([n, t], i) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, t); gl.uniform1i(P_.u['u_' + n], i); });
+    function build() { const {brush, grain} = pictures(); small = null; tw = th = 0; S = []; gl.disable(gl.BLEND); gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0); P = {clouds: program(CLOUDS), shape: program(SHAPE), tone: program(TONE), brush: texture(258, 258, brush, gl.LINEAR), grain: texture(256, 256, grain, gl.NEAREST), fbo: gl.createFramebuffer()}; }
+    try { build(); } catch (e) { console.warn('sky', e.message); canvas.classList.add('none'); return null; }
+    canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); P = null; }); canvas.addEventListener('webglcontextrestored', () => { try { build(); done = at = 0; dirty = true; go(); } catch (e) {} });
+    // as fine as what is in it: nothing in the sky is finer than two points of the page
+    const size = () => { w = canvas.clientWidth; h = canvas.clientHeight; const d = Math.min(devicePixelRatio || 1, LITTLE ? .75 : 1), W = Math.max(1, Math.round(w * d)), H = Math.max(1, Math.round(h * d)); if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; S = []; done = at = 0; dirty = true; } };
+    // the three pictures: the one gone from, the one gone to, the one being drawn. at: the clock's time of the first
+    const picture = () => { const W = canvas.width, H = canvas.height, t = {a: texture(W, H, null, gl.NEAREST), b: texture(W, H, null, gl.NEAREST, gl.R8, gl.RED), f: gl.createFramebuffer(), rows: 0, time: 0}; gl.bindFramebuffer(gl.FRAMEBUFFER, t.f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t.a, 0); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_2D, t.b, 0); gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]); return t; };
+    function begin(p, time) {                             // its clouds, small, for the time it is of
+      const L = o.shape, M = maps = map(w, h, L), t = p.t = (L.start + time * L.speed) * .85; p.time = time; p.rows = 0;
+      if (M.W > tw || M.H > th) { tw = Math.ceil(M.W / 64) * 64; th = Math.ceil(M.H / 64) * 64; if (small) gl.deleteTexture(small); small = texture(tw, th, null, gl.LINEAR); gl.bindFramebuffer(gl.FRAMEBUFFER, P.fbo); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, small, 0); }
+      gl.bindFramebuffer(gl.FRAMEBUFFER, P.fbo); gl.viewport(0, 0, M.W, M.H); gl.useProgram(P.clouds.p); P.clouds.set({from: M.bendFrom, across: M.bendAcross, down: M.bendDown, sky: M.m.from, lit: M.l.from, split: M.split, split2: M.split2, time: t, wind: L.swirl / 100 * .36, nscale: M.scale}); gl.drawArrays(gl.TRIANGLES, 0, 3);
+    }
+    function strip(p, upTo) {
+      const W = canvas.width, H = canvas.height, L = o.shape, M = maps, t = p.t, from = p.rows, to = Math.min(H, Math.ceil(upTo)); if (to <= from) return; const q = r => [r[0] / tw, r[1] / th, r[2] / tw, r[3] / th];
+      gl.bindFramebuffer(gl.FRAMEBUFFER, p.f); gl.viewport(0, 0, W, H); gl.enable(gl.SCISSOR_TEST); gl.scissor(0, from, W, to - from); gl.useProgram(P.shape.p);
+      P.shape.set({from: M.from, across: M.across, down: M.down, bendAt: q(M.bendAt), skyAt: q(M.m.at), litAt: q(M.l.at), bendIn: q(M.bendIn), skyIn: q(M.m.within), litIn: q(M.l.within), brushA: weights(t * .3), brushB: weights(t * .4 + 1.5), warp: M.warp, flip: (Math.sin(t) + 1) / 2, front: L.front, relief: L.relief, dpr: W / w, top: H});
+      bind(P.shape, [['clouds', small], ['brush', P.brush], ['grain', P.grain]]); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.disable(gl.SCISSOR_TEST); p.rows = to;
+    }
+    const T = SPAN_MS / 1000;
+    function shapes() {                                   // where the three stand, for the clock's time. The first two are drawn whole: until then nothing is shown, and the still picture under it is
+      if (!S.length) { S = [picture(), picture(), picture()]; at = clock; done = 0; }
+      if (done < 2) { const p = S[done]; if (!p.on) { begin(p, at + done * T); p.on = true; } strip(p, p.rows + canvas.height / 3); if (p.rows >= canvas.height) { p.on = false; done++; if (done === 2) begin(S[2], at + 2 * T); } return done === 2; }
+      if (clock - at > T * 3) at = clock - T;             // (after a rest: on from here)
+      let f = (clock - at) / T; if (f >= 1) { strip(S[2], canvas.height); S.push(S.shift()); at += T; f = Math.min(1, f - 1); begin(S[2], at + 2 * T); } strip(S[2], f * 1.15 * canvas.height); return true;
+    }
+    function show() {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, canvas.width, canvas.height); gl.useProgram(P.tone.p); const c = o.tone(); P.tone.set({main: c.main, low: c.low, mid: c.mid, high: c.high, glow: c.glow, f: Math.max(0, Math.min(1, (clock - at) / T))}); bind(P.tone, [['a', S[0].a], ['b', S[1].a], ['a2', S[0].b], ['b2', S[1].b]]); gl.drawArrays(gl.TRIANGLES, 0, 3); dirty = false;
+      if (!first) { first = true; canvas.classList.add('on'); if (o.changed) o.changed(); }
+    }
+    // between two pictures nothing runs: not a frame of the page's is asked for
     function frame(ms) {
-      raf = 0; const gap = last ? ms - last : 0; last = ms;
-      const resting = held > 1 || (held && R().rest); if (!still.matches && gap && !resting) clock += Math.min(gap, 50) / 1000 * (o.pace || 1);
-      if (gap > 3 && gap < 100) { gaps.push(gap); if (gaps.length >= 40) { beat = Math.max(4, gaps.sort((a, b) => a - b)[8]); gaps = []; } }
-      paint(ms, resting);
-      if (first && gap && gap < 250 && ms > settle && !still.matches) {
-        if (gap > beat * 1.5) { late += gap; good = 0; } else { late = Math.max(0, late - gap * 1.5); good += gap; }
-        if (late > 330 && step < LADDER.length - 1) to(step + 1, ms); else if (good > 10000 && step > (LITTLE ? 2 : 0) && ups < 2) { ups++; to(step - 1, ms); }
-      }
-      go();
+      raf = 0; const gap = last ? Math.min(100, ms - last) : 0; if (due && first) { const over = ms - due; if (over > 24) { late += over; good = 0; } else { late = Math.max(0, late - 12); good += gap; } if (late > 500 && step < PACES.length - 1) { step++; late = good = 0; if (o.changed) o.changed(); } else if (good > 8000 && step > (LITTLE ? 1 : 0)) { step--; good = 0; if (o.changed) o.changed(); } } last = ms;
+      if (P && w && h && P.clouds.ready() && P.shape.ready() && P.tone.ready()) { const resting = held && first; if (!still.matches && !resting) clock += gap / 1000 * (o.pace || 1); if (!resting || dirty) { if (resting || (still.matches && first) ? done === 2 : shapes()) show(); } }
+      next();
     }
-    // a canvas given a new size is empty, and this one is black when it is empty: it is drawn again in the same breath, always
-    function paint(ms, resting) {
-      if (!w || !h || (o.shown && !o.shown())) return; const moved = o.moved && o.moved(), due = ms - drawn > R().every - 5;
-      if (!(moved || (dirty && (due || blank)) || (due && !still.matches && !resting))) return;
-      const by = o.part ? o.part() : 0; if (!P.draw(look(), clock, w, h, canvas.width / w, null, by > 0 ? {at: o.eye(), by} : null, typeof o.only === 'function' ? o.only() : o.only)) return;
-      drawn = ms; dirty = blank = false; if (!first) { first = true; settle = ms + 1500; canvas.classList.add('on'); if (o.changed) o.changed(); }
-    }
-    const go = () => { if (!raf && seen && !document.hidden) raf = requestAnimationFrame(frame); };
-    new IntersectionObserver(es => { seen = es[0].isIntersecting; last = 0; go(); }, {rootMargin: '80px'}).observe(canvas); new ResizeObserver(() => { size(); if (first) paint(performance.now()); go(); }).observe(canvas); document.addEventListener('visibilitychange', () => { last = 0; go(); }); canvas.addEventListener('webglcontextrestored', () => { dirty = blank = true; go(); }); size(); go();
-    return {again() { dirty = true; go(); }, hold(on) { held = +on; }, slower() { if (step < LADDER.length - 1) to(step + 1, performance.now()); }, get step() { return step; }, get beat() { return beat; }, get q() { return R().q; }, get clock() { return clock; }};
+    function next() { if (!seen || document.hidden || raf || timer) return; if (first && (still.matches || held) && !dirty) { last = due = 0; return; } const every = first ? PACES[step] : 16; timer = setTimeout(() => { timer = 0; due = performance.now(); raf = requestAnimationFrame(frame); }, Math.max(0, every - 9)); }
+    const go = () => { next(); };
+    new IntersectionObserver(es => { seen = es[0].isIntersecting; last = due = 0; go(); }, {rootMargin: '80px'}).observe(canvas); new ResizeObserver(() => { size(); go(); }).observe(canvas); document.addEventListener('visibilitychange', () => { last = due = 0; go(); }); still.addEventListener('change', () => { dirty = true; go(); }); size(); go();
+    return {again() { dirty = true; go(); }, hold(on) { held = +on; last = due = 0; go(); }, slower() { if (step < PACES.length - 1) step++; }, get step() { return step; }, get beat() { return PACES[step]; }, get q() { return canvas.width / Math.max(1, w); }, get clock() { return clock; }, get shown() { return first; }};
   }
-  window.Sky = {LOOKS, mix, painter, Touch, live, hex, LITTLE};
+  window.Sky = {LOOKS, mix, painter, Touch, live, hex, LITTLE, PHONE};
   // its two pictures, made while nothing else is going on
   addEventListener('load', () => (window.requestIdleCallback || (f => setTimeout(f, 600)))(() => pictures()));
 })();

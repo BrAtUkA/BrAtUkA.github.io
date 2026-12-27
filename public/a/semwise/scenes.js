@@ -40,7 +40,7 @@
   const got = new Set(), fetch_ = i => { for (const k of [i, (i + 1) % N, (i + 2) % N]) if (near && !got.has(k)) { got.add(k); shots[k].loading = 'eager'; if (shots[k].decode) shots[k].decode().catch(() => got.delete(k)); } }; let near = false;
   const aside = i => asides.forEach(p => p.classList.toggle('on', i < 0 ? !p.dataset.k : +p.dataset.k === i));
   function openUp(i) {
-    if (up || i < 0) return; const a = alerts[i].getBoundingClientRect(), s = sc.getBoundingClientRect(); app.classList.add('set'); app.style.setProperty('--t', (a.top - s.top).toFixed(1) + 'px'); app.style.setProperty('--b', (s.bottom - a.bottom).toFixed(1) + 'px'); app.style.setProperty('--t0', ((a.top - s.top) * .3).toFixed(1)); const its = alerts[i].cloneNode(true); its.tabIndex = -1; its.setAttribute('aria-hidden', 'true'); $('.alert', app)?.remove(); app.append(its);
+    if (up || i < 0) return; const a = alerts[i].getBoundingClientRect(), s = sc.getBoundingClientRect(); app.classList.add('set'); app.style.setProperty('--t', (a.top - s.top).toFixed(1) + 'px'); app.style.setProperty('--b', (s.bottom - a.bottom).toFixed(1) + 'px'); const its = alerts[i].cloneNode(true); its.tabIndex = -1; its.setAttribute('aria-hidden', 'true'); $('.alert', app)?.remove(); $('.app-b', app).append(its);
     up = true; shots.forEach((m, k) => { m.classList.toggle('on', k === i); }); clock.textContent = says(told); void app.offsetWidth; app.classList.remove('set'); void app.offsetWidth; sc.classList.add('open'); news.classList.add('open'); aside(i); home.tabIndex = 0; pile.inert = true; since = 0;
   }
   function shut() { if (!up) return; up = false; { const k = shots.findIndex(m => m.classList.contains('on')), its = rows[k], t = pile.offsetTop + parseFloat(its.style.getPropertyValue('--y') || 0); app.style.setProperty('--t', t + 'px'); app.style.setProperty('--b', sc.clientHeight - t - its.offsetHeight + 'px'); }      // to where it lies, though it may have been pressed on its way there
@@ -73,7 +73,7 @@
   range.addEventListener('pointerdown', () => { if (pinned) { pinned = null; point(null); } }); steps.concat(stops).forEach(b => b.addEventListener('pointerdown', () => { if (pinned) { pinned = null; point(null); } }));
   // the first time it is seen the squares come in, and then half a mark is added by itself: a B+ becomes an A-
   function shown() {
-    board.classList.add('seen'); if (still.matches) return; board.style.setProperty('--wave', '26ms'); setTimeout(() => board.style.setProperty('--wave', '0ms'), 1300);
+    board.classList.add('seen'); if (still.matches) return; 
     setTimeout(() => { if (touched) return; const b = steps[1]; b.classList.add('on'); setTimeout(() => b.classList.remove('on'), 240); range.value = +range.value + .5; grade(); if (!touched) note.textContent = 'Half a mark more: 79.5 rounds to 80, and 80 is an A-.'; }, 2300);
   }
 
@@ -82,18 +82,26 @@
   const be = i => { roomEls.forEach((e, k) => { e.classList.toggle('on', k === i); e.classList.toggle('gone', k === room && k !== i); }); whens.forEach((w, k) => { w.classList.toggle('on', k === i); if (k === i) w.setAttribute('aria-current', 'true'); else w.removeAttribute('aria-current'); }); room = i; };
   const passing = plays(day, 3600, () => be((room + 1) % 3)); whens.forEach((w, k) => { w.onclick = () => { if (k !== room) be(k); passing.stop(); }; });
 
-  // ── the semester, a chapter at a time: the one that crosses the middle of the screen is being read. The phone turns to its screen as
-  // the app's own screens come, whole from the right, and goes back the way it came; and what it is about lifts out ──
-  const chs = $$('.ch'), turns = $('.turns'), pages = $$('.turn'), lifts = pages.map((_, i) => $('.l' + i, turns)); let which = 0, page = 0, busy = false;
+  // ── the semester, a chapter at a time: the one that crosses the middle of the screen is being read. Its piece leaves the phone for its place
+  // under the words; before the phone turns to the next one's screen it is back in its own. Two of each piece, only ever one to be seen: under
+  // the words it goes with the page, on its way home with the phone, so wherever the page is flung it lands where it lay ──
+  const chs = $$('.ch'), turns = $('.turns'), pages = $$('.turn'), lifts = pages.map((_, i) => $('.l' + i, turns)), pieces = chs.map(c => $('.piece', c)), holes = pages.map(p => $('.hole', p)); let which = 0, page = 0, busy = false, inAir = null;
   const turn = i => { page = i; turns.classList.toggle('day-lit', !!chs[i].dataset.light); pages.forEach((p, k) => { p.classList.toggle('on', k === i); p.classList.toggle('was', k < i); }); };
-  const isUp = k => !lifts[k] || lifts[k].classList.contains('on'), raise = k => { if (lifts[k]) { lifts[k].classList.add('out', 'on'); pages[k].classList.add('lifted'); } }, wait = ms => new Promise(r => setTimeout(r, ms)), frame = () => new Promise(r => requestAnimationFrame(r));
-  // back into its screen: it is taken for a part of it again only once it lies there, however slowly this machine draws
-  async function lower(k) { const l = lifts[k]; if (!l || !l.classList.contains('out')) return; l.classList.remove('on'); await Promise.allSettled(l.getAnimations().map(a => a.finished)); if (l.classList.contains('on')) return; await frame(); l.classList.remove('out'); pages[k].classList.remove('lifted'); }
-  // first the card goes back, then the screen turns, then the next one's card comes out. However far the page is flung meanwhile, it goes on to the one being read
-  async function show(i, at) { which = i; if (at) { turn(i); return; } if (busy) return; busy = true; while (page !== which || !isUp(page)) { if (page !== which) { await lower(page); const to = which; if (to !== page) { turn(to); await wait(still.matches ? 0 : 400); } if (which !== to) continue; } raise(page); } busy = false; }
+  const wait = ms => new Promise(r => setTimeout(r, ms)), frame = () => new Promise(r => requestAnimationFrame(r)), isOut = k => !lifts[k] || pieces[k].classList.contains('on'), SPRING = getComputedStyle(document.documentElement).getPropertyValue('--soft') || 'ease-out';
+  // from one place to the other, straight, on the browser's own thread
+  const between = (a, b) => `translate3d(${(a.left + a.width / 2 - b.left - b.width / 2).toFixed(2)}px,${(a.top + a.height / 2 - b.top - b.height / 2).toFixed(2)}px,0) scale(${(a.width / b.width).toFixed(5)})`, HOLE = 372 / 375.8;
+  const slot = k => { const r = holes[k].getBoundingClientRect(), w = r.width * HOLE, h = w * r.height / r.width; return new DOMRect(r.left + (r.width - w) / 2, r.top + (r.height - h) / 2, w, h); };
+  function out(k) { const p = pieces[k]; if (!lifts[k]) return; const to = p.getBoundingClientRect(), from = slot(k); p.classList.add('on'); pages[k].classList.add('lifted'); if (!still.matches) inAir = p.animate([{transform: between(from, to)}, {transform: 'none'}], {duration: 760, easing: SPRING}); }
+  async function homeward(k) {
+    const l = lifts[k], p = pieces[k]; if (!l || !p.classList.contains('on')) return; const from = p.getBoundingClientRect(), to = slot(k), seen = from.bottom > 0 && from.top < innerHeight; if (inAir) inAir.cancel(); inAir = null;
+    if (seen && !still.matches) { l.style.setProperty('--wide', p.offsetWidth + 'px'); l.classList.add('on'); p.classList.remove('on'); const own = l.getBoundingClientRect(), a = l.animate([{transform: between(from, own)}, {transform: between(to, own)}], {duration: 340, easing: 'cubic-bezier(.45,0,.2,1)', fill: 'forwards'}); await a.finished.catch(() => {}); await frame(); pages[k].classList.remove('lifted'); l.classList.remove('on'); a.cancel(); }
+    else { p.classList.remove('on'); pages[k].classList.remove('lifted'); }
+  }
+  // first the piece goes back, then the screen turns, then the next one's comes out. However far the page is flung meanwhile, it goes on to the one being read
+  async function show(i, at) { which = i; if (at) { turn(i); return; } if (busy) return; busy = true; while (page !== which || !isOut(page)) { if (page !== which) { await homeward(page); const to = which; if (to !== page) { turn(to); await wait(still.matches ? 0 : 380); } if (which !== to) continue; } if (isOut(page)) break; out(page); } busy = false; }
   const reading = new IntersectionObserver(es => { for (const e of es) if (e.isIntersecting) { if (TALL.matches) continue; show(+e.target.dataset.k); } }, {rootMargin: '-50% 0px -50% 0px'}); chs.forEach(c => reading.observe(c)); show(0, true);
-  // a phone's own chapters: each lifts its card once, when most of it is in sight
-  const lifting = new IntersectionObserver(es => { for (const e of es) if (e.isIntersecting) { $('.lift', e.target)?.classList.add('out', 'on'); $('.hole', e.target)?.classList.add('on'); lifting.unobserve(e.target); } }, {threshold: .55}); chs.forEach(c => lifting.observe($('.own', c)));
+  // on a phone each rises into its place, once
+  const rising = new IntersectionObserver(es => { for (const e of es) if (e.isIntersecting && TALL.matches) { e.target.classList.add('on'); rising.unobserve(e.target); } }, {threshold: .22}); pieces.forEach(p => rising.observe(p));
   new IntersectionObserver((es, o) => { if (es[0].isIntersecting) { for (const m of $$('.rest img')) if (m.offsetParent) { m.loading = 'eager'; if (m.decode) m.decode().catch(() => {}); } turns.classList.add('ready'); o.disconnect(); } }, {rootMargin: '100% 0px'}).observe($('.rest'));
 
   // Both phones sit on whole points of this very screen. Between two of them, as they came to lie on a screen at 125%, the browser moved
@@ -106,7 +114,7 @@
   let high = innerHeight, dense = devicePixelRatio; addEventListener('resize', () => { if (L.wide() !== wide || devicePixelRatio !== dense || (innerHeight !== high && !TALL.matches)) { wide = L.wide(); high = innerHeight; dense = devicePixelRatio; again(); } }); if (document.fonts) document.fonts.ready.then(again); again();
 
   // things that happen once, as they come into view
-  const enter = new IntersectionObserver(es => { for (const e of es) if (e.isIntersecting) { e.target.classList.add('up'); enter.unobserve(e.target); } }, {threshold: .14}); $$('.kin').forEach(e => enter.observe(e)); new IntersectionObserver((es, o) => { if (es[0].isIntersecting) { shown(); o.disconnect(); } }, {threshold: .4}).observe(board);
+  const enter = new IntersectionObserver(es => { for (const e of es) if (e.isIntersecting) { e.target.classList.add('up'); enter.unobserve(e.target); } }, {threshold: .14}); $$('.kin, .grew').forEach(e => enter.observe(e)); new IntersectionObserver((es, o) => { if (es[0].isIntersecting) { shown(); o.disconnect(); } }, {threshold: .4}).observe(board);
 
   L.scenes = {tell, openUp, shut, show, be, grade, telling, passing, get up() { return up; }, get told() { return told; }, get which() { return which; }, get room() { return room; }, get turning() { return busy; }};
   // ?fps: a small readout, to be looked at on a slow phone. Frames a second, the longest frame, and how far the sky has stepped down
