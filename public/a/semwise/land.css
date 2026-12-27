@@ -51,7 +51,7 @@ button{font:inherit;color:inherit;border:0;background:none;padding:0;cursor:poin
 .get{--h:62px;--p:calc(var(--h)*.155);position:relative;display:inline-flex;align-items:center;gap:calc(var(--h)*.2);height:calc(var(--h)*1.2);padding:0 calc(var(--h)*.21) 0 var(--p);border-radius:calc(var(--h)*.42);text-decoration:none;white-space:nowrap;text-align:left;color:#fff;background:#0b0e15;box-shadow:inset 0 0 0 1px rgba(255,255,255,.12),0 14px 38px rgba(2,6,30,.36);-webkit-tap-highlight-color:transparent;font-size:calc(var(--h)*.31)}
 .g-ic{display:block;flex:none;width:calc(var(--h)*.9);border-radius:28%;overflow:hidden}.g-ic svg{display:block;width:100%;height:auto}.g-w b,.g-w small{display:block}.g-w b{font-weight:600;letter-spacing:-.025em;line-height:1.25}.g-w small{font-size:.78em;line-height:1.3;color:#aeb6c7;letter-spacing:-.005em}
 .g-go{display:grid;place-items:center;height:calc(var(--h)*.61);padding:0 calc(var(--h)*.33);margin-left:calc(var(--h)*.3);border-radius:var(--h);background:#4f90ff;color:#061433;font-weight:600;font-size:.9em;letter-spacing:-.015em;transition:background-color .2s}@media(hover:hover){.get:hover .g-go{background:#86b2ff}}.get:active .g-go{background:#b4d0ff}
-.get.small{--h:47px;box-shadow:inset 0 0 0 1px rgba(255,255,255,.14),0 10px 30px rgba(2,6,30,.44)}.get.small .g-go{margin-left:calc(var(--h)*.12)}.get.large{--h:clamp(64px,5.2vw,82px)}
+.get.plain{padding-left:calc(var(--h)*.46)}.get.plain .g-go{margin-left:calc(var(--h)*.6)}.get.small{--h:47px;box-shadow:inset 0 0 0 1px rgba(255,255,255,.14),0 10px 30px rgba(2,6,30,.44)}.get.small .g-go{margin-left:calc(var(--h)*.12)}.get.large{--h:clamp(64px,5.2vw,82px)}
 .keep{position:fixed;z-index:30;left:50%;width:max-content;bottom:max(16px,env(safe-area-inset-bottom));transform:translate(-50%,120px);visibility:hidden;transition:transform .4s var(--ease),visibility 0s .4s}.keep.on{transform:translate(-50%,0);visibility:visible;transition:transform .7s var(--soft),visibility 0s}
 
 /* ── what it tells you ── a phone's lock screen, as Android draws one: its time, its day, and the alerts as they come. --u is a point of that phone */
@@ -161,7 +161,7 @@ html:not(.js) .alert{margin-bottom:4px}
 /* ── the last screen ── on his storm: how it began and what it grew into; at the foot his name, which is a card, and the ways on. Exactly one screen, everything from one left edge */
 .made{--shade:0 1px 20px rgba(8,4,6,.7);overflow:clip}.last{min-height:100svh;display:grid;grid-template:"began grew" 1fr "foot foot" auto/minmax(0,1fr) minmax(0,1.12fr);column-gap:clamp(40px,6vw,130px);padding-block:clamp(48px,9svh,104px) clamp(22px,4.6svh,46px)}
 .began{grid-area:began;align-self:center}.made .kin{font-size:clamp(2.5rem,min(5.7vw,12.5svh),7rem);line-height:.98;letter-spacing:-.052em}.made p{text-shadow:var(--shade);text-wrap:pretty}
-.began>p{max-width:31em;margin-top:clamp(16px,2.8svh,30px);font-size:clamp(1.08rem,1.2vw,1.3rem);line-height:1.5;color:#f5f2f3}.began .get{margin-top:clamp(20px,3.6svh,38px);--h:58px}
+.began>p{max-width:31em;text-wrap:balance;margin-top:clamp(16px,2.8svh,30px);font-size:clamp(1.08rem,1.2vw,1.3rem);line-height:1.5;color:#f5f2f3}.began .get{margin-top:clamp(20px,3.6svh,38px);--h:58px}
 /* its icon, three times, on one line and each larger than the last */
 .grew{grid-area:grew;align-self:center;display:grid;grid-template-columns:1fr 1fr 1.12fr;column-gap:clamp(18px,2vw,40px);--k:clamp(150px,min(14.4vw,30svh),290px)}
 .grew li{display:grid;grid-template-rows:var(--k) auto auto;align-content:start;justify-items:start}.g-pic{align-self:end;display:flex;transform-origin:0 100%}.grew img{display:block;width:calc(var(--k)*.6);height:auto}.now{display:block;width:var(--k);border-radius:28%;overflow:hidden}.now svg{display:block;width:100%;height:auto}
@@ -186,7 +186,7 @@ footer nav a{padding-block:4px;background:linear-gradient(#fff,#fff) 100% 100%/0
 .x,.step button{display:grid;place-items:center;width:52px;height:52px;border-radius:50%;background:rgba(4,16,64,.5);transition:background-color .2s}.x:hover,.step button:hover{background:rgba(4,16,64,.8)}.x svg,.step svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}.x{position:absolute;right:20px;top:20px;z-index:3}.step{position:absolute;left:clamp(28px,5vw,76px);bottom:26px;display:flex;gap:10px;z-index:3}
 .fly{position:absolute;left:0;top:0;width:372px;pointer-events:none;will-change:transform}
 /* a hair of room round it: a layer that ends exactly at its picture's edge is drawn with steps along it once it is turned */
-.fly::after{content:"";position:absolute;inset:-3px;box-shadow:0 0 1px rgba(0,0,0,.004)}
+.fly::after{content:"";position:absolute;inset:0;border-radius:7.2%/var(--ry,12%);box-shadow:0 calc(30px*var(--fine)) calc(60px*var(--fine)) rgba(2,10,50,.004),0 calc(8px*var(--fine)) calc(20px*var(--fine)) rgba(2,10,50,.004)}      /* (as wide as the card's own shadow, so that both are drawn on the same points) */
 
 /* the button, opened: the same dark, the same three pieces, and a code to scan */
 .pass .card{position:absolute;overflow:hidden;background:#0b0e15;color:#fff;box-shadow:inset 0 0 0 1px rgba(255,255,255,.12)}

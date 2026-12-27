@@ -196,6 +196,7 @@ void main() {
         [[P.sky.u.u_clouds, small], [P.sky.u.u_brush, P.brush], [P.sky.u.u_grain, P.grain]].forEach(([l, x], i) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, x); gl.uniform1i(l, i); }); gl.activeTexture(gl.TEXTURE0);
         gl.drawArrays(gl.TRIANGLES, 0, 3); if (over) { sheetAt = moved; used = [w * dpr / sheet.w, h * dpr / sheet.h]; return finish(); } return true;
         function finish() {
+          if (more === 'later') return true;      // the sheet is ready; what lies over it is drawn another time
           gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, canvas.width, canvas.height); gl.useProgram(P.over.p); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); if (more.only_) { const [l, t, r, b] = more.only_, D = more.sharp, x = Math.max(0, Math.floor(l * D)), y = Math.max(0, Math.floor(canvas.height - b * D)); gl.enable(gl.SCISSOR_TEST); gl.scissor(x, y, Math.max(1, Math.ceil(r * D) - x), Math.max(1, Math.ceil(canvas.height - t * D) - y)); }      // only where there is something
           P.over.set({...more, used, dpr: more.sharp, top: canvas.height}); const u = P.over.u;
           [[u.u_sheet, sheet.t], [u.u_ink, P['ink_' + more.read]]].forEach(([l, x], i) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, x || P.grain); gl.uniform1i(l, i); }); gl.activeTexture(gl.TEXTURE0); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.disable(gl.SCISSOR_TEST); return true;
