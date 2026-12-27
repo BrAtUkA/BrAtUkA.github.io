@@ -1,7 +1,8 @@
 // bratuka.dev: everything is a static asset; this Worker only
 //   1. answers 410 Gone for pages that were removed for good (Google drops them faster than 404s),
 //   2. sends the tools that moved to bratuka.github.io there with a permanent redirect, keeping the rest of the path,
-//   3. adds security and cache headers to what the assets return.
+//   3. leads short addresses to the page they stand for (/semwise),
+//   4. adds security and cache headers to what the assets return.
 
 const GONE = [
   /^\/pdf-dark-mode-converter\/(de|es|fr|it|ja|ko|pt|ru|zh)(\/|$)/i,   // machine-translated copies, removed
@@ -14,6 +15,12 @@ const MOVED = [
   [/^\/pdf-dark-mode-converter(\/.*)?$/i, 'https://bratuka.github.io/pdf-dark-mode-converter'],
   [/^\/colorview(\/.*)?$/i, 'https://bratuka.github.io/ColorView'],
   [/^\/claude-widgets-viewer(\/.*)?$/i, 'https://bratuka.github.io/claude-widgets-viewer'],
+];
+
+// Short addresses, to type or share. A permanent redirect: search engines keep the page itself and never see two of it.
+// Not in the sitemap, and linked from nowhere. Browsers keep it for a day, not for good, so it can still be changed.
+const SHORT = [
+  [/^\/semwise\/?$/i, '/projects/semwise/'],
 ];
 
 const SECURITY = {
@@ -94,6 +101,9 @@ export default {
       const m = path.match(re);
       if (m) return Response.redirect(to + (m[1] || '/') + url.search, 301);
     }
+
+    for (const [re, to] of SHORT) if (re.test(path))
+      return new Response(null, { status: 301, headers: { location: url.origin + to + url.search, 'cache-control': 'public, max-age=86400', ...SECURITY } });
 
     if (path.startsWith('/a/m/')) return media(request, env, ctx, decodeURIComponent(path.slice(5)));
     const review = url.hostname.endsWith('.workers.dev') || url.hostname === 'preview.bratuka.dev';
