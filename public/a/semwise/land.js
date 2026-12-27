@@ -31,8 +31,12 @@
     rest: look(0x3F4490, 0x0B0C30, 0x2C2F86, 0x7F7CC4, 0x1A1C5E), end: look(0x5C8CDA, 0x0B2A78, 0x2F6FE0, 0x6690D6, 0x174BC4), made: look(0x62656F, 0x0A0A0E, 0xAE111E, 0x918B91, 0x1C1D24),
   };
   const parts = Object.keys(TONES).map(k => $('.' + k)), tones = Object.values(TONES), COLOURS = ['main', 'low', 'mid', 'high', 'glow']; const tone = {}; for (const k of COLOURS) tone[k] = [...DAY[k]]; let hour = 0, lit = false;
-  // (while the way in from Home is still running, nothing heavy: the sky comes alive after it)
-  let sky = null; const dawn = () => { sky = Sky.live($('.sky'), {shape: {...DAY, turn: 180, band: 1.05, depth: 1.66, relief: .6, front: 1.4}, tone: () => tone, changed: () => { Land.lite(); if (!lit) { lit = true; setTimeout(() => root.classList.add('live'), 800); } }}); }; if (window.__quiet) window.__quiet(dawn); else dawn();
+  // What can wait: the live sky (its still picture is there from the first paint), and all that lies further down. While the landing opens nothing of it is
+  // done; then a piece at a time, in quiet moments, the next only when the one before is through. Whoever starts to scroll sooner starts it sooner.
+  // (All of it was done as the page began, 0.7 s of it on a slow phone, with the letters already rising: the opening stood still)
+  const jobs = []; let free = false, at_ = 0; const calm = f => { at_ = window.requestIdleCallback ? requestIdleCallback(f, {timeout: 200}) : setTimeout(f, 24); }, pump = () => { if (free && !at_ && jobs.length) calm(() => { at_ = 0; const f = jobs[0]; if (f() !== false) jobs.splice(jobs.indexOf(f), 1); pump(); }); };
+  const later = f => { jobs.push(f); pump(); }, begin = () => { free = true; pump(); };      // a job that isn't through says false, and is called again
+  let sky = null; const dawn = () => { if (!Sky.ahead()) return false; sky = Sky.live($('.sky'), {shape: {...DAY, turn: 180, band: 1.05, depth: 1.66, relief: .6, front: 1.4}, tone: () => tone, changed: () => { Land.lite(); if (!lit) { lit = true; setTimeout(() => root.classList.add('live'), 800); } }}); };
   // Where each part begins is measured when the page takes its shape, and not again: asked for in the middle of a scroll it made the browser
   // lay the page out for the answer, every frame. Each part's own light is there by the time its first words are in the middle of the screen
   let tops = [], high = innerHeight, ys = scrollY, pace = 0; const survey = () => { const y = scrollY; high = innerHeight; tops = parts.map(e => e.getBoundingClientRect().top + y); };
@@ -97,7 +101,8 @@
   // page is busy with can make it stumble
   let dealing = [];
   function open() {
-    came = true; T.forEach(see); if (!root.classList.contains('opening') || still.matches) return; const W = stage.clientWidth, H = stage.clientHeight, tall = TALL.matches, under = tall ? mid.offsetTop + mid.offsetHeight : 0, cx = W / 2, cy = tall ? under + (innerHeight - under) * .5 : H * .56;
+    came = true; T.forEach(see); if (scrollY > innerHeight * .6) root.classList.remove('opening');      // (reloaded further down: nobody would see it)
+    if (!root.classList.contains('opening') || still.matches) { if (window.__quiet) window.__quiet(begin); else begin(); return; } const W = stage.clientWidth, H = stage.clientHeight, tall = TALL.matches, under = tall ? mid.offsetTop + mid.offsetHeight : 0, cx = W / 2, cy = tall ? under + (innerHeight - under) * .5 : H * .56;
     const view = Math.min(H, innerHeight), pack = new Spring(9.5, .8), go = T.map(() => new Spring(7.6, .74)), frames = T.map(() => []), at = []; pack.to = 1; let ms = 0;
     for (; ms < 2600; ms += 1000 / 60) {
       T.forEach((t, n) => {
@@ -109,7 +114,9 @@
       if (go.every(g => g.to && g.still(.002))) break;
     }
     dealing = T.filter(t => t.on).map(t => { const a = t.el.animate(frames[t.i].filter((_, k) => k % 2 === 0).concat({transform: css(t, 0, 0, t.turn[1], -t.turn[0], 0, 1 / HOVER)}), {duration: ms, fill: 'backwards'}); t.el.style.pointerEvents = 'none'; a.onfinish = a.oncancel = () => { t.el.style.pointerEvents = ''; }; return a; });
-    Promise.all(dealing.map(a => a.finished)).catch(() => {}).then(() => { dealing = []; root.classList.remove('opening'); });
+    // they lie under the foot of the screen until they are drawn: the pack comes up when three pictures in a row were on time, or after 0.7 s whatever happens
+    { const all = dealing, t0 = performance.now(); let was = 0, good = 0; all.forEach(a => a.pause()); const f = ms => { good = was && ms - was < 26 ? good + 1 : 0; was = ms; if (good < 3 && performance.now() - t0 < 700) { if (dealing === all) requestAnimationFrame(f); return; } all.forEach(a => { if (a.playState === 'paused') a.play(); }); }; requestAnimationFrame(f); }
+    Promise.all(dealing.map(a => a.finished)).catch(() => {}).then(() => { dealing = []; root.classList.remove('opening'); begin(); });
   }
   const dealt = () => { dealing.forEach(a => a.finish()); };
 
@@ -171,10 +178,10 @@
   function warm(i) { let m = warmed.get(i); if (m) return m; const s = $('img', $('#s' + i).content); m = document.importNode(s, true); warmed.set(i, m); if (m.decode) m.decode().catch(() => {}); return m; }
   // the spring, once, as the browser's own easing; and the same for going home, which has less far to swing
   const eased = (p, give, long) => { const s = new Spring(p, give), o = [0]; s.to = 1; for (let i = 1; i <= 48; i++) { s.step(long / 48); o.push(+s.at.toFixed(4)); } o[48] = 1; return `linear(${o.join(',')})`; }, OPEN = [520, eased(13.5, .92, .52)];
-  // Going home isn't coming in run backwards. The card leads: it lets go softly, and settles where it hung by a hair past it and back. The panel only gets out of its way, and is gone
-  // before the card is there: on a phone it drops, faster and faster; on a computer it sinks back a little towards the card and fades. (It took the whole way once, on the same spring:
-  // off at full speed, then the last of it crawled along the foot of a phone, and on a computer a tiny ghost of the panel hung beside the card)
-  const HOME = 460, SETTLE = (() => { const o = []; for (let i = 0; i <= 48; i++) { const t = i / 48, a = t < .62 ? t / .62 : 1, soft = a * a * (3 - 2 * a); o.push(+(soft * (1 + .035 * Math.sin(Math.PI * Math.min(1, Math.max(0, (t - .42) / .58)))) ).toFixed(4)); } o[48] = 1; return `linear(${o.join(',')})`; })();
+  // Going home the panel folds back into the card it came from: it closes round it from all sides while the two fly together, on one spring, and is gone under it
+  // as it lands. It is solid all the way, so nothing is ever read through it, and nothing is left behind. (For a while it was two loose movements, a sheet
+  // that fell and a card that flew: lighter, and worse.) Where everything is at every step is worked out here once and handed to the browser.
+  const FOLD = [13, .82];
   function fill(t) {
     inside.replaceChildren($('#s' + t.i).content.cloneNode(true)); const m = warm(t.i); $('.sc img', inside).replaceWith(m); box.setAttribute('aria-label', $('h2', inside).textContent); const ph = $('.ph', inside), B = box.getBoundingClientRect(), low = t.top + t.h; ph.style.removeProperty('--w');
     if (TALL.matches) { const top = ph.getBoundingClientRect().top - B.top, w = (B.height - top - 22) / (low * .934 / 412 + .033); ph.style.setProperty('--w', Math.floor(clamp(w, 170, Math.min(sheet.clientWidth * .74, 330 + Math.max(0, sheet.clientWidth - 500) * .35))) + 'px'); }
@@ -188,25 +195,40 @@
   function copy(t) { const i = document.createElement('i'), m = $('img', t.el).cloneNode(); m.decoding = 'sync'; fly.style.setProperty('--ry', (7.2 * 372 / t.h).toFixed(2) + '%'); fly.replaceChildren(i, m); fly.style.width = t.w * FINE + 'px'; }
   // the panel at the start of its way: under the foot of the screen, or small in the card's own place
   const under = t => { if (TALL.matches) return ['translate3d(0,102%,0)', 1]; const o = t.bob.getBoundingClientRect(), s = clamp(t.w * gone(t).s / home.box[2] * 1.15, .2, .6); return [`translate3d(${(o.left - home.box[0]).toFixed(1)}px,${(o.top + painted() - home.box[1]).toFixed(1)}px,0) scale(${s.toFixed(4)})`, 0]; };
+  let from = null;                                         // where the panel and the card were as it was closed: it may be on its way still
+  function fold(t, mid_) {
+    const [P, F, was] = from, tall = TALL.matches, B = {x: win.offsetLeft, y: win.offsetTop, w: win.offsetWidth, h: win.offsetHeight}, o = t.bob.getBoundingClientRect(), g = t.slot.classList.contains('free') ? 1 : gone(t).s, q = stand(t), end = {x: o.left + q.x * g, y: o.top + painted() + q.y * g, w: t.w * q.s * g};
+    const first = mid_ ? {x: F.left + F.width / 2, y: F.top + F.height / 2, w: F.width} : home, tx = $('.tx', inside), ph = $('.ph', inside), shut = $('.x', box), steps = $('.step', box), here = e => { let x = 0, y = 0; for (let n = e; n && n !== win; n = n.offsetParent) { x += n.offsetLeft; y += n.offsetTop; } return [x, y]; }, [wx, wy] = here(tx), [px, py] = here(ph), [ax, ay] = here(shut), [cx, cy] = here(steps), up = [home.x - B.x - px, home.y - B.y - py];
+    const K = {win: [], box: [], tx: [], ph: [], x: [], step: [], dim: [], i: []}, U = [], S = new Spring(...FOLD); S.at = 1; S.to = 0; for (let n = 0; n < 60; n++) { U.push(S.at); if (n > 6 && S.still(.0015)) break; S.step(1 / 60); } U.push(0);
+    const T_ = (x, y, a = 1, b = a) => `translate3d(${x.toFixed(2)}px,${y.toFixed(2)}px,0) scale(${a.toFixed(5)},${b.toFixed(5)})`, dark = was ? +was.d : 1, soft = was && !tall ? +was.w[1] : 1;
+    for (const u of U) {
+      const e = ease(clamp(u)), x = lerp(end.x, first.x, u), y = lerp(end.y, first.y, u), w = lerp(end.w, first.w, u), h = w * t.h / 372, a = w * .94, b = h * .9, L = lerp(x - a / 2, P.left, e), Q = lerp(x + a / 2, P.right, e), Y = lerp(y - b / 2, P.top, e), Z = lerp(y + b / 2, P.bottom, e), W = Q - L, H = Z - Y, k = W / B.w, sx = k, sy = H / B.h;
+      K.win.push({transform: T_(L - B.x, Y - B.y, sx, sy), opacity: Math.min(soft, clamp(u / .08))}); K.box.push({transform: `scale(${(1 / sx).toFixed(5)},${(1 / sy).toFixed(5)})`});      // the panel is squeezed, what is on it is not
+      K.tx.push({transform: T_(wx * k - wx, (tall ? wy * k : H / 2 + (wy - B.h / 2) * k) - wy, k), opacity: clamp((u - .66) / .3)});
+      K.ph.push({transform: mid_ ? T_(px * k - px, py * k - py, k) : T_(x - home.x - L + B.x, y - home.y - Y + B.y, w / home.w), opacity: clamp((u - .1) / .28)});      // the phone is fast to the card: the two are never seen apart
+      K.x.push({transform: mid_ ? T_(ax * k - ax, ay * k - ay, k) : T_(W - B.w, 0), opacity: clamp((u - .7) / .25)}); K.step.push({transform: mid_ ? T_(cx * k - cx, cy * k - cy, k) : T_(0, tall ? 0 : H - B.h), opacity: clamp((u - .7) / .25)}); K.dim.push({opacity: clamp(u) * dark}); K.i.push({opacity: 1 - clamp(u)});
+    }
+    const o_ = {duration: still.matches ? 1 : (U.length - 1) * 1000 / 60, easing: 'linear', fill: 'both'}; win.style.transformOrigin = box.style.transformOrigin = tx.style.transformOrigin = '0 0'; shut.style.transformOrigin = steps.style.transformOrigin = '0 0'; ph.style.transformOrigin = mid_ ? '0 0' : `${up[0]}px ${up[1]}px`;
+    moves = [[win, K.win], [box, K.box], [tx, K.tx], [ph, K.ph], [shut, K.x], [steps, K.step], [dim, K.dim], [fly.firstChild, K.i]].map(([e, k]) => e.animate(k, o_)); moves.push(fly.animate([{transform: was ? was.f : landed(t)}, {transform: place(t)}], {...o_, easing: `linear(${U.map(u => (1 - u).toFixed(4)).join(',')})`}));
+  }
   // all of it, one way or the other, from wherever it is
   function go(on, done) {
-    const {t} = cur, [long, easing] = on ? OPEN : [HOME, SETTLE], now = moves.length ? {win: getComputedStyle(win), fly: getComputedStyle(fly), dim: getComputedStyle(dim), i: getComputedStyle(fly.firstChild)} : null, was = now && {w: [now.win.transform, now.win.opacity], f: now.fly.transform, d: now.dim.opacity, i: now.i.opacity}, [away, seen] = under(t), o = {duration: still.matches ? 1 : long, easing, fill: 'both'}, plain = {...o, easing: 'cubic-bezier(.3,0,.3,1)'};
-    moves.forEach(a => a.cancel()); const A = was || (on ? {w: [away, seen], f: place(t), d: 0, i: 1} : {w: ['none', 1], f: landed(t), d: 1, i: 0}), Z = on ? {w: ['none', 1], f: landed(t), d: 1, i: 0} : {w: [away, seen], f: place(t), d: 0, i: 1}; way = on ? 1 : -1;
-    const tall = TALL.matches, leave = {...o, duration: still.matches ? 1 : tall ? 300 : 230, easing: tall ? 'cubic-bezier(.45,0,.95,.62)' : 'cubic-bezier(.4,0,.8,.5)'};
-    if (!on && !tall) { const c = t.bob.getBoundingClientRect(), x = c.left - home.box[0], y = c.top + painted() - home.box[1]; Z.w = [`translate3d(${(x * .16).toFixed(1)}px,${(y * .16).toFixed(1)}px,0) scale(.9)`, 0]; }
-    moves = [win.animate([{transform: A.w[0]}, {transform: Z.w[0]}], on ? o : leave), fly.animate([{transform: A.f}, {transform: Z.f}], o), dim.animate([{opacity: A.d}, {opacity: Z.d}], on ? plain : {...plain, duration: still.matches ? 1 : 340}), fly.firstChild.animate([{opacity: A.i}, {opacity: Z.i}], plain)];
-    if (!tall) moves.push(win.animate(on ? [{opacity: A.w[1]}, {opacity: 1, offset: .3}, {opacity: 1}] : [{opacity: A.w[1]}, {opacity: 0}], on ? {...o, easing: 'linear'} : {...leave, duration: still.matches ? 1 : 130, easing: 'linear'}));      // (gone while the page is still dark: two texts are never read through each other)
+    const {t} = cur, [long, easing] = OPEN, now = moves.length ? {win: getComputedStyle(win), fly: getComputedStyle(fly), dim: getComputedStyle(dim), i: getComputedStyle(fly.firstChild)} : null, was = now && {w: [now.win.transform, now.win.opacity], f: now.fly.transform, d: now.dim.opacity, i: now.i.opacity}, [away, seen] = under(t), o = {duration: still.matches ? 1 : long, easing, fill: 'both'}, plain = {...o, easing: 'cubic-bezier(.3,0,.3,1)'};
+    if (!on) from = [win.getBoundingClientRect(), fly.getBoundingClientRect(), was]; moves.forEach(a => a.cancel()); const A = was || (on ? {w: [away, seen], f: place(t), d: 0, i: 1} : {w: ['none', 1], f: landed(t), d: 1, i: 0}), Z = on ? {w: ['none', 1], f: landed(t), d: 1, i: 0} : {w: [away, seen], f: place(t), d: 0, i: 1}; way = on ? 1 : -1;
+    if (!on) { fold(t, !!was); } else {
+    moves = [win.animate([{transform: A.w[0]}, {transform: Z.w[0]}], o), fly.animate([{transform: A.f}, {transform: Z.f}], o), dim.animate([{opacity: A.d}, {opacity: Z.d}], plain), fly.firstChild.animate([{opacity: A.i}, {opacity: Z.i}], plain)];
+    if (!TALL.matches) moves.push(win.animate([{opacity: A.w[1]}, {opacity: 1, offset: .3}, {opacity: 1}], {...o, easing: 'linear'})); }
     const mine = moves; Promise.all(mine.map(a => a.finished)).then(() => { if (moves === mine) done(); }, () => {});
   }
-  const rest = () => { moves.forEach(a => a.cancel()); moves = []; way = 0; };
+  const rest = () => { moves.forEach(a => a.cancel()); moves = []; way = 0; for (const e of [win, box, $('.x', box), $('.step', box)]) e.style.transformOrigin = ''; };
   function openSheet(i) {
     const t = T[i]; if (cur || !t || !t.on) return; dealt(); cur = {i, t}; hero.classList.add('held'); sheet.hidden = false; sheet.classList.add('on'); fill(t); copy(t); T.forEach(o => { o.over = null; }); if (sky) sky.hold(true);
     go(true, () => { quiet(true); $('h2', inside).focus({preventScroll: true}); const m = $('.sc img', inside), show = () => { if (cur && !way) { sheet.classList.add('in'); } }; fly.style.transform = landed(t); fly.firstChild.style.opacity = 0; rest(); sheet.classList.add('open'); (m.complete && m.naturalWidth ? Promise.resolve() : m.decode ? m.decode().catch(() => {}) : Promise.resolve()).then(show); });
     see(t); wake();
   }
   function closeSheet() {
-    if (!cur || way < 0) return; const {t} = cur; if (!moves.length) copy(t); sheet.classList.remove('in', 'open'); fly.style.transform = '';
-    go(false, () => { cur = null; see(t); quiet(false); requestAnimationFrame(() => { rest(); sheet.hidden = true; sheet.classList.remove('on'); inside.replaceChildren(); fly.replaceChildren(); hero.classList.remove('held'); if (sky) sky.hold(false); }); if (document.activeElement === document.body || sheet.contains(document.activeElement)) { t.el.focus({preventScroll: true}); if (!t.el.matches(':focus-visible')) T.forEach(o => { o.over = null; }); } });
+    if (!cur || way < 0) return; const {t} = cur; if (!moves.length) copy(t); sheet.classList.remove('in', 'open'); sheet.classList.add('folds'); fly.style.transform = '';
+    go(false, () => { cur = null; see(t); quiet(false); requestAnimationFrame(() => { rest(); sheet.hidden = true; sheet.classList.remove('on', 'folds'); inside.replaceChildren(); fly.replaceChildren(); hero.classList.remove('held'); if (sky) sky.hold(false); }); if (document.activeElement === document.body || sheet.contains(document.activeElement)) { t.el.focus({preventScroll: true}); if (!t.el.matches(':focus-visible')) T.forEach(o => { o.over = null; }); } });
   }
   function step(by) {
     if (!cur || way || busy) return; busy = true; let to = cur.i; do to = (to + by + T.length) % T.length; while (!T[to].on); warm(to);
@@ -258,16 +280,17 @@
   addEventListener('scroll', wake, {passive: true}); document.addEventListener('visibilitychange', () => { last = 0; wake(); }); let wide = 0;
   const again = () => { if (stage.clientWidth !== wide || !TALL.matches) { wide = stage.clientWidth; layout(); } else survey(); if (cur) { if (way) { rest(); sheet.classList.add('open', 'in'); } fill(cur.t); } wake(); };
   new ResizeObserver(() => { survey(); wake(); }).observe($('main'));
-  addEventListener('resize', () => { again(); if (pressed) { card.style.cssText = 'left:0;top:0;width:100%;height:100%'; measurePass(); drawPass(); } }); TALL.addEventListener('change', () => { wide = 0; again(); }); if (document.fonts) document.fonts.ready.then(() => { wide = 0; again(); });
+  addEventListener('resize', () => { again(); if (pressed) { card.style.cssText = 'left:0;top:0;width:100%;height:100%'; measurePass(); drawPass(); } }); TALL.addEventListener('change', () => { wide = 0; again(); }); if (document.fonts) document.fonts.ready.then(() => { if (came) { wide = 0; again(); } });      // (before that the opening waits for them, and lays everything out itself)
+  for (const k of ['wheel', 'touchmove', 'keydown', 'scroll']) addEventListener(k, begin, {passive: true, once: true});
 
   document.addEventListener('card:out', () => { if (sky) sky.hold(2); }); document.addEventListener('card:home', () => { if (sky) sky.hold(0); });      // the hand has all of the device
 
-  const Land = window.__land = {T, get sky() { return sky; }, openSheet, closeSheet, still, TALL, clamp, lerp, $, $$, D, wake, tone, lite: () => root.classList.toggle('lite', !!sky && sky.step > 2), at(u) { const long = Math.max(...moves.map(a => a.effect.getComputedTiming().endTime)); moves.forEach(a => { a.pause(); a.currentTime = Math.min(u * long, a.effect.getComputedTiming().endTime); }); }, on() { moves.forEach(a => a.play()); }, get way() { return way; }, get open() { return !!cur && !way && sheet.classList.contains('in'); }, passAt(u) { G.rest(u); if (pressed) drawPass(); }, G, wide: wide_, get busy() { return !!(cur || pressed); }, get shown() { return cur ? cur.i : null; }, get dealing() { return dealing.length > 0; }, get pass() { return G.at; }, get hour() { return hour; }, get beat() { return sky && sky.beat; }};
+  const Land = window.__land = {later, get ready() { return free && !jobs.length && (!sky || root.classList.contains('live')); }, T, get sky() { return sky; }, openSheet, closeSheet, still, TALL, clamp, lerp, $, $$, D, wake, tone, lite: () => root.classList.toggle('lite', !!sky && sky.step > 2), at(u) { const long = Math.max(...moves.map(a => a.effect.getComputedTiming().endTime)); moves.forEach(a => { a.pause(); a.currentTime = Math.min(u * long, a.effect.getComputedTiming().endTime); }); }, on() { moves.forEach(a => a.play()); }, get way() { return way; }, get open() { return !!cur && !way && sheet.classList.contains('in'); }, passAt(u) { G.rest(u); if (pressed) drawPass(); }, G, wide: wide_, get busy() { return !!(cur || pressed); }, get shown() { return cur ? cur.i : null; }, get dealing() { return dealing.length > 0; }, get moving() { return dealing.some(a => a.currentTime > 0); }, get pass() { return G.at; }, get hour() { return hour; }, get beat() { return sky && sky.beat; }};
   // the landing begins when all it is made of is there: the lettering, as the cards keep clear of the words, and the cards' own pictures.
   // Until then there is the sky and the words, and nothing else. A slow line waits six seconds at most
   // (come from Home, whose pictures these are: they are there at once, as they are what flew in)
   const arrived = root.classList.contains('arrived'); if (arrived) { came = true; T.forEach(t => { $('img', t.el).decoding = 'sync'; t.el.dataset.fine = FINE; }); }
   wide = stage.clientWidth; layout(); const ready = Promise.all([document.fonts ? document.fonts.ready : 0, ...T.filter(t => t.on).map(t => { const m = $('img', t.el); return m.decode ? m.decode().catch(() => {}) : 0; })]);
   Promise.race([ready, new Promise(r => setTimeout(r, 6000))]).then(() => { wide = stage.clientWidth; layout(); open(); });
-  addEventListener('load', () => (window.requestIdleCallback || (f => setTimeout(f, 600)))(() => { if (!Sky.LITTLE && !(navigator.connection && navigator.connection.saveData)) T.forEach(t => t.on && warm(t.i)); }));
+  document.addEventListener('DOMContentLoaded', () => { later(dawn); if (!Sky.LITTLE && !(navigator.connection && navigator.connection.saveData)) T.forEach(t => later(() => { if (t.on) warm(t.i); })); });      // (after what scenes.js has to do)
 })();

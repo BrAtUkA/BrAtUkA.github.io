@@ -119,22 +119,23 @@ void main() {
 }`;
 
   // the brush (three pictures of smooth noise in one, 32 cells across, that repeat without a join) and the grain
-  let made = null;
-  function pictures() {
-    if (made) return made;
+  // They take a slow phone a tenth of a second: made a piece at a time where there is time for it (ahead), or what is left of them when they are needed
+  let made = null, making = null; const pictures = () => { while (!made) ahead(); return made; }, ahead = () => { if (!made) (making = making || work()).next(); return !!made; };
+  function* work() {
     let s = 11; const rnd = () => { s = s + 0x6D2B79F5 | 0; let t = Math.imul(s ^ s >>> 15, 1 | s); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
-    const grain = new Uint8Array(256 * 256 * 4).map((_, i) => i % 4 === 3 ? 255 : rnd() * 256), size = 258, tile = 256, cells = 32, per = 8, brush = new Uint8Array(size * size * 4).fill(255), F = Array.from({length: per}, (_, i) => (i + .5) / per), V = F.map(t => t * t * t * (t * (t * 6 - 15) + 10));
+    const grain = new Uint8Array(256 * 256 * 4); for (let i = 0; i < grain.length; i++) { grain[i] = i % 4 === 3 ? 255 : rnd() * 256; if (i % 65536 === 65535) yield; }
+    const size = 258, tile = 256, cells = 32, per = 8, brush = new Uint8Array(size * size * 4).fill(255), F = Array.from({length: per}, (_, i) => (i + .5) / per), V = F.map(t => t * t * t * (t * (t * 6 - 15) + 10));
     for (let c = 0; c < 3; c++) {
       const gx = new Float64Array(cells * cells), gy = new Float64Array(cells * cells), val = new Float64Array(tile * tile); let sum = 0;
       for (let i = 0; i < gx.length; i++) { const a = rnd() * 2 * Math.PI; gx[i] = Math.cos(a); gy[i] = Math.sin(a); }
-      for (let y = 0; y < tile; y++) for (let x = 0; x < tile; x++) {
+      for (let y = 0; y < tile; y++) { if (y % 64 === 63) yield; for (let x = 0; x < tile; x++) {
         const cx = x >> 3, cy = y >> 3, fx = F[x & 7], fy = F[y & 7], vx = V[x & 7], vy = V[y & 7], k = (dx, dy) => { const g = (cy + dy) % cells * cells + (cx + dx) % cells; return gx[g] * (fx - dx) + gy[g] * (fy - dy); };
         const v = (k(0, 0) * (1 - vx) + k(1, 0) * vx) * (1 - vy) + (k(0, 1) * (1 - vx) + k(1, 1) * vx) * vy; val[y * tile + x] = v; sum += v * v;
-      }
+      } }
       const gain = .293 / Math.sqrt(sum / val.length);
       for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) brush[(y * size + x) * 4 + c] = Math.round((Math.max(-1, Math.min(1, val[(y + tile - 1) % tile * tile + (x + tile - 1) % tile] * gain)) * .5 + .5) * 255);
     }
-    return made = {brush, grain};
+    made = {brush, grain};
   }
 
   // where everything is: which part of the sky a box shows, and where each part of the small picture keeps it (SkyMap)
@@ -180,7 +181,7 @@ void main() {
     try { build(); } catch (e) { console.warn('sky', e.message); return null; }
     canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); P = null; }); canvas.addEventListener('webglcontextrestored', () => { try { build(); } catch (e) {} });
     return {
-      lost: () => !P, picture: show,
+      lost: () => !P, picture: show, off: () => gl.flush(),      // off: what was asked for goes to the chip now. A canvas that isn't on the page keeps it to itself, and all of it waited for the tap
       draw(L, clock, w, h, dpr, touch, parting, only, more) {        // parting: {at: [x, y], by: 0 to 1}; only: the clouds alone, 0 to 1
         if (!P || w < 1 || h < 1 || !P.clouds.ready() || !P.sky.ready() || (over && !P.over.ready())) return false;
         const moved = over && `${clock} ${w} ${h} ${dpr} ${L.band} ${L.turn}`; if (over && moved === sheetAt && !(touch && touch.here > .01)) return finish();
@@ -295,7 +296,5 @@ void main() {
     new IntersectionObserver(es => { seen = es[0].isIntersecting; last = due = 0; go(); }, {rootMargin: '80px'}).observe(canvas); new ResizeObserver(() => { size(); go(); }).observe(canvas); document.addEventListener('visibilitychange', () => { last = due = 0; go(); }); still.addEventListener('change', () => { dirty = true; go(); }); size(); go();
     return {again() { dirty = true; go(); }, hold(on) { held = +on; last = due = 0; go(); }, slower() { if (step < PACES.length - 1) step++; }, get step() { return step; }, get beat() { return PACES[step]; }, get q() { return canvas.width / Math.max(1, w); }, get clock() { return clock; }, get shown() { return first; }};
   }
-  window.Sky = {LOOKS, mix, painter, Touch, live, hex, LITTLE, PHONE};
-  // its two pictures, made while nothing else is going on
-  addEventListener('load', () => (window.requestIdleCallback || (f => setTimeout(f, 600)))(() => pictures()));
+  window.Sky = {LOOKS, mix, painter, Touch, live, hex, LITTLE, PHONE, ahead};
 })();

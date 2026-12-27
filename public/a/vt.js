@@ -494,7 +494,7 @@
     const pose = (el, x, y) => ({ c: [x, y], m: getComputedStyle(el).transform, w: el.offsetWidth, z: +getComputedStyle(el).zIndex || 0 });
     if (h.k === 'app') {
       put('sw-sky', $('.skies'), { r: rect($('.skies')), round: 0 });
-      const word = $('.mid h1 svg'); if (seen(word)) o.set('sw-word', [word, { r: rect(word) }]);
+      const word = $('.mid .word'); if (seen(word)) o.set('sw-word', [word, { r: rect(word) }]);
       $$('.thing').forEach((t) => { if (!t.offsetWidth || !seen(t) || getComputedStyle(t).visibility !== 'visible') return; const b = t.parentElement.getBoundingClientRect(); put('sw-c-' + t.dataset.bit, t, pose(t, b.left + t.offsetWidth / 2, b.top + t.offsetHeight / 2)); });
       put('sw-main', $('main'), {}); const k = $('.keep'); if (k && k.classList.contains('on')) put('sw-keep', k, {});
     } else {

@@ -578,9 +578,9 @@ void main() {
     ready = true; t0 = performance.now();
     // arriving from another page of the site: no intro (no fade-up, slide or light sweep), the glass is simply there
     try {
-      const from = window.navigation && navigation.activation && navigation.activation.from;
+      const from = window.navigation && navigation.activation && navigation.activation.from, again = (performance.getEntriesByType('navigation')[0] || {}).type === 'reload';      // (on a reload the page before is this one)
       const ref = from ? from.url : document.referrer;
-      if (ref && new URL(ref).origin === location.origin && !POSTER) { t0 -= 10000; st.gate = 0; lastAct = performance.now(); }
+      if (ref && !again && new URL(ref).origin === location.origin && !POSTER) { t0 -= 10000; st.gate = 0; lastAct = performance.now(); }
     } catch (e) { /* keep the intro */ }
     setTimeout(introOver, Math.max(0, t0 + 2800 - performance.now()));   // the glass slide and the light sweep are done by 2.8 s
     if (document.fonts) document.fonts.ready.then(() => { layout(); if (!running) draw(state(performance.now(), 0)); });

@@ -2,8 +2,9 @@
 //
 // What a scene shows never depends on how fast the page goes by: the scroll only says which chapter is being read, and the
 // browser then moves each thing to its place by itself (CSS transitions on transform and opacity).
+// Set up a piece at a time once the landing has opened (land.js, later): every `yield` lets the page breathe.
 (() => {
-  const L = window.__land; if (!L) return; const {$, $$, D, TALL, still, clamp, lerp} = L;
+  const L = window.__land; if (!L) return; const {$, $$, D, TALL, still, clamp, lerp} = L; const setting = (function* () {
   // something that goes on to its next every so often, while it can be seen and nobody is at it
   function plays(where, every, next) {
     let timer = 0, seen = false, at = false, over = false; const ready = () => seen && !at && !over && !document.hidden && !L.busy && !still.matches;
@@ -25,7 +26,7 @@
   // it is asleep until it is come to, then it wakes with what has come in
   new IntersectionObserver((es, o) => { if (es[0].isIntersecting) { o.disconnect(); news.classList.add('waking', 'awake'); setTimeout(() => news.classList.remove('waking'), 2000); } }, {threshold: .3}).observe(news);
   const ago = ms => { const m = (ms < 0 ? ms + 60 * 864e5 : ms) / 6e4; return m < 1 ? 'now' : m < 60 ? Math.floor(m) + 'm' : m < 1440 ? Math.floor(m / 60) + 'h' : m < 10080 ? Math.floor(m / 1440) + 'd' : Math.floor(m / 10080) + 'w'; };
-  const says = i => { const d = new Date(stamps[i]); return `${(d.getUTCHours() + 11) % 12 + 1}:${String(d.getUTCMinutes()).padStart(2, '0')}`; }, DAY = {weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC'};
+  const says = i => { const d = new Date(stamps[i]); return `${(d.getUTCHours() + 11) % 12 + 1}:${String(d.getUTCMinutes()).padStart(2, '0')}`; }, DAYS = 'Sunday Monday Tuesday Wednesday Thursday Friday Saturday'.split(' '), MONTHS = 'January February March April May June July August September October November December'.split(' '), on_ = t => { const d = new Date(t); return `${DAYS[d.getUTCDay()]} ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}`; };      // (the browser's own takes a slow phone a tenth of a second the first time)
   const measure = () => { tall = rows.map(r => r.offsetHeight); };
   function tell(i, quiet) {
     if (up) shut(); told = i; let y = 0; const gap = tall[0] ? Math.max(2, Math.round(sc.clientWidth / 412 * 3)) : 3;
@@ -33,7 +34,7 @@
       const k = (i - age + N) % N, li = rows[k], S = li.style; if (age > SEEN) { li.className = 'wait'; alerts[k].inert = true; continue; }
       li.className = quiet ? 'set' : ''; S.setProperty('--n', age); S.setProperty('--y', Math.round(y) + 'px'); S.setProperty('--o', age < SEEN ? 1 : 0); S.zIndex = N - age; alerts[k].inert = age >= SEEN; alerts[k].style.setProperty('--rt', age ? 7 : 26); alerts[k].style.setProperty('--rb', age === SEEN - 1 ? 26 : 7); times[k].textContent = ago(stamps[i] - stamps[k]); y += tall[k] + gap;
     }
-    const t = says(i).padStart(5, '\u2007'); time.forEach((c, k) => { swap(c, t[k], true, quiet); c.classList.toggle('none', t[k] === '\u2007'); }); date.textContent = new Date(stamps[i]).toLocaleDateString('en-GB', DAY);
+    const t = says(i).padStart(5, '\u2007'); time.forEach((c, k) => { swap(c, t[k], true, quiet); c.classList.toggle('none', t[k] === '\u2007'); }); date.textContent = on_(stamps[i]);
     kinds.forEach(b => { const on = +b.dataset.k === i; b.classList.toggle('on', on); if (on) b.setAttribute('aria-current', 'true'); else b.removeAttribute('aria-current'); }); fetch_(i);
   }
   // its screen is fetched and unpacked as the alert comes, not as it's pressed: it used to arrive after the phone had opened
@@ -51,6 +52,7 @@
   sc.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse') { clearTimeout(back); telling.rest(true); } }); sc.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') telling.rest(false); }); news.addEventListener('focusin', e => { if (e.target.matches(':focus-visible')) telling.rest(true); }); news.addEventListener('focusout', () => telling.rest(false));
   new IntersectionObserver((es, o) => { if (es[0].isIntersecting) { near = true; fetch_(told); o.disconnect(); } }, {rootMargin: '120% 0px'}).observe(news);
 
+  yield;
   // ── half a mark: every answer is the app's own, looked up ──
   const board = $('.board'), range = $('#final'), squares = $$('.hundred i'), stops = $$('.stops button'), letterEl = $('#letter'), gpa = $('#cgpa'), note = $('#note'), steps = $$('.dial button'); let letter = '', total = 0, sliding = 0, touched = false;
   const NEED = stops.map(b => [b.textContent, +b.dataset.to]).sort((p, q) => p[1] - q[1]), a_ = l => (/^[AF]/.test(l) ? 'An ' : 'A ') + l;
@@ -77,11 +79,13 @@
     setTimeout(() => { if (touched) return; const b = steps[1]; b.classList.add('on'); setTimeout(() => b.classList.remove('on'), 240); range.value = +range.value + .5; grade(); if (!touched) note.textContent = 'Half a mark more: 79.5 rounds to 80, and 80 is an A-.'; }, 2300);
   }
 
+  yield;
   // ── know where to be: the day goes by, or is picked ──
   const day = $('.day'), roomEls = $$('.room'), whens = $$('.when button'); let room = 0;
   const be = i => { roomEls.forEach((e, k) => { e.classList.toggle('on', k === i); e.classList.toggle('gone', k === room && k !== i); }); whens.forEach((w, k) => { w.classList.toggle('on', k === i); if (k === i) w.setAttribute('aria-current', 'true'); else w.removeAttribute('aria-current'); }); room = i; };
   const passing = plays(day, 3600, () => be((room + 1) % 3)); whens.forEach((w, k) => { w.onclick = () => { if (k !== room) be(k); passing.stop(); }; });
 
+  yield;
   // ── the semester, a chapter at a time: the one that crosses the middle of the screen is being read. Its piece leaves the phone for its place
   // under the words; before the phone turns to the next one's screen it is back in its own. Two of each piece, only ever one to be seen: under
   // the words it goes with the page, on its way home with the phone, so wherever the page is flung it lands where it lay ──
@@ -104,22 +108,20 @@
   const rising = new IntersectionObserver(es => { for (const e of es) if (e.isIntersecting && TALL.matches) { e.target.classList.add('on'); rising.unobserve(e.target); } }, {threshold: .22}); pieces.forEach(p => rising.observe(p));
   new IntersectionObserver((es, o) => { if (es[0].isIntersecting) { for (const m of $$('.rest img')) if (m.offsetParent) { m.loading = 'eager'; if (m.decode) m.decode().catch(() => {}); } turns.classList.add('ready'); o.disconnect(); } }, {rootMargin: '100% 0px'}).observe($('.rest'));
 
+  yield;
   // Both phones sit on whole points of this very screen. Between two of them, as they came to lie on a screen at 125%, the browser moved
   // the drawn phone by a part of a point whenever something on it began to move, and back when it was done
   function seat() {
     const d = devicePixelRatio || 1, q = v => Math.round(v * d) / d; document.documentElement.style.setProperty('--px', 1 / d + 'px');
     for (const [box, it, from] of [[$('.news .show'), $('.news .ph'), null], [turns, turns, $('.stick')]]) { box.style.removeProperty('--w'); it.style.left = it.style.top = ''; const r = it.getBoundingClientRect(); if (!r.width) continue; box.style.setProperty('--w', Math.floor(r.width * d) / d + 'px'); const p = it.getBoundingClientRect(), m = new DOMMatrix(getComputedStyle(it).transform), x = p.left - m.e, y = p.top - m.f - (from ? from.getBoundingClientRect().top : -scrollY); it.style.left = (q(x) - x).toFixed(3) + 'px'; it.style.top = (q(y) - y).toFixed(3) + 'px'; }
   }
-  const again = () => { seat(); measure(); tell(told, true); void pile.offsetWidth; }; let wide = L.wide();
-  let high = innerHeight, dense = devicePixelRatio; addEventListener('resize', () => { if (L.wide() !== wide || devicePixelRatio !== dense || (innerHeight !== high && !TALL.matches)) { wide = L.wide(); high = innerHeight; dense = devicePixelRatio; again(); } }); if (document.fonts) document.fonts.ready.then(again); again();
+  const again = () => { seat(); measure(); tell(told, true); }; let wide = L.wide();
+  let high = innerHeight, dense = devicePixelRatio; addEventListener('resize', () => { if (L.wide() !== wide || devicePixelRatio !== dense || (innerHeight !== high && !TALL.matches)) { wide = L.wide(); high = innerHeight; dense = devicePixelRatio; again(); } }); seat(); yield; measure(); tell(told, true); if (document.fonts && document.fonts.status !== 'loaded') document.fonts.ready.then(again);
 
+  yield;
   // things that happen once, as they come into view
   const enter = new IntersectionObserver(es => { for (const e of es) if (e.isIntersecting) { e.target.classList.add('up'); enter.unobserve(e.target); } }, {threshold: .14}); $$('.kin, .grew').forEach(e => enter.observe(e)); new IntersectionObserver((es, o) => { if (es[0].isIntersecting) { shown(); o.disconnect(); } }, {threshold: .4}).observe(board);
 
   L.scenes = {tell, openUp, shut, show, be, grade, telling, passing, get up() { return up; }, get told() { return told; }, get which() { return which; }, get room() { return room; }, get turning() { return busy; }};
-  // ?fps: a small readout, to be looked at on a slow phone. Frames a second, the longest frame, and how far the sky has stepped down
-  if (/[?&]fps/.test(location.search)) {
-    const b = document.body.appendChild(document.createElement('div')); b.style.cssText = 'position:fixed;z-index:99;left:8px;top:8px;padding:6px 10px;border-radius:10px;background:#000c;color:#fff;font:600 13px/1.4 monospace;pointer-events:none;white-space:pre'; let n = 0, worst = 0, t = performance.now(), last = t, low = 999, all = [];
-    const f = ms => { const g = ms - last; last = ms; n++; worst = Math.max(worst, g); all.push(g); if (all.length > 900) all.shift(); if (ms - t > 1000) { const fps = Math.round(n * 1000 / (ms - t)); low = Math.min(low, fps); const s = [...all].sort((x, y) => x - y); b.textContent = `${fps} fps  lowest ${low}\nlongest ${Math.round(worst)} ms  95% ${Math.round(s[Math.floor(s.length * .95)])} ms\nsky ${L.sky ? L.sky.step : 'none'} at ${L.sky ? L.sky.q : 0}  screen ${innerWidth}x${innerHeight} at ${devicePixelRatio}  memory ${navigator.deviceMemory || '?'}`; n = 0; worst = 0; t = ms; } requestAnimationFrame(f); }; requestAnimationFrame(f);
-  }
+  })(); L.later(() => setting.next().done);
 })();
