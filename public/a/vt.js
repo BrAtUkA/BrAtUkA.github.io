@@ -6,6 +6,7 @@
      t-<piece>                           a tile; previews and walls share one proportional pattern, so same crop
      cov-<slug>                          a project's cover picture (the card shows the same file)
      ttl-, kick-, tag-<slug>             a project's title, kicker and tagline (same text, style and line breaks)
+     sw-sky, sw-word, sw-c-<card>        an app's sky, name and cards, in its place on Home and Projects and on its own page
    The leaving page names its slots that matter for the destination and records them (text, line count, decoded
    image, the preview's soft edge); the arriving page names its own slots only where the key, text and line count
    match. Slots left without a partner leave with the page. Only the new capture of a pair is drawn (vt.css).
@@ -21,6 +22,8 @@
 (() => {
   let done; window.__vtDone = new Promise((r) => { done = r; });
   const html = document.documentElement;
+  // the app with a page of its own, once it may be named (scripts/build_site.py leaves out what is between the marks until then)
+  let APP = /^$/;  APP = /\/projects\/semwise\/$/; 
   // ── the quiet gate: heavy work waits until the page has been revealed and any transition into it is over ──
   // busy from the start only on a page that arrives from another page of the site (it may come with a transition);
   // a page opened directly is quiet at once
@@ -40,7 +43,7 @@
   // paints as soon as it can.
   try {
     const f = window.navigation && navigation.activation && navigation.activation.from;
-    const id = /\/(renders|gallery)\/$/.test(location.pathname) ? 'wall-head' : /^\/(index\.html)?$/.test(location.pathname) ? 'page-end' : '';
+    const id = APP.test(location.pathname) ? 'page-end' : /\/(renders|gallery)\/$/.test(location.pathname) ? 'wall-head' : /^\/(index\.html)?$/.test(location.pathname) ? 'page-end' : '';
     if (id && f && new URL(f.url).origin === location.origin) {
       const l = document.createElement('link'); l.rel = 'expect'; l.href = '#' + id; l.setAttribute('blocking', 'render'); document.head.appendChild(l);
     }
@@ -170,6 +173,7 @@
 
   const page = (u) => {
     const p = new URL(u, location.href).pathname.replace(/index\.html$/, '');
+    if (APP.test(p)) return { k: 'app' };
     const m = p.match(/\/projects\/([^/]+)\/$/); if (m) return { k: 'proj', s: m[1] };
     if (/\/projects\/$/.test(p)) return { k: 'projects' };
     if (/\/renders\/$/.test(p)) return { k: 'renders' };
@@ -478,12 +482,89 @@
     return ov;
   }
 
-  const ORDER = ['home', 'projects', 'proj', 'renders', 'gallery'];
+  // ── into the app's page, and out of it ──
+  // Its place on Home is a window onto its sky. Going in, Home stays where it is and the window opens until it is the whole
+  // screen; its name and its cards fly from where they are to where they hang on the page. Coming back, all of it the other
+  // way. The sky itself never moves or stretches: only the window does (its box is scaled, and what is in it is scaled back
+  // by exactly as much, both worked out beforehand and run by the compositor). Every card is carried in its own pose: the
+  // browser gives a piece's box and its turn about the middle, so the first frame is the page as it was, tilts and all.
+  const swHere = (h) => h.k === 'app' ? $('.skies') : (h.k === 'home' || h.k === 'projects') && seen($('.sw')) ? $('.sw') : null;
+  function swParts(h) {
+    const o = new Map(), put = (k, el, info) => { if (el && el.offsetWidth !== 0) o.set(k, [el, info]); }, rect = (el) => { const r = el.getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; };
+    const pose = (el, x, y) => ({ c: [x, y], m: getComputedStyle(el).transform, w: el.offsetWidth, z: +getComputedStyle(el).zIndex || 0 });
+    if (h.k === 'app') {
+      put('sw-sky', $('.skies'), { r: rect($('.skies')), round: 0 });
+      const word = $('.mid h1 svg'); if (seen(word)) o.set('sw-word', [word, { r: rect(word) }]);
+      $$('.thing').forEach((t) => { if (!t.offsetWidth || !seen(t) || getComputedStyle(t).visibility !== 'visible') return; const b = t.parentElement.getBoundingClientRect(); put('sw-c-' + t.dataset.bit, t, pose(t, b.left + t.offsetWidth / 2, b.top + t.offsetHeight / 2)); });
+      put('sw-main', $('main'), {}); const k = $('.keep'); if (k && k.classList.contains('on')) put('sw-keep', k, {});
+    } else {
+      const b = $('.sw'), s = $('.sw-sky', b), r = b.getBoundingClientRect(), word = $('.sw-t h3 svg', b);
+      put('sw-sky', s, { r: rect(s), round: parseFloat(getComputedStyle(s).borderTopLeftRadius) || 0 }); o.set('sw-word', [word, { r: rect(word) }]);
+      $$('.sw-c', b).forEach((t) => { if (t.offsetWidth) put('sw-c-' + t.dataset.bit, t, pose(t, r.left + t.offsetLeft, r.top + t.offsetTop)); });
+      put('sw-said', $('.sw-t', b), {});
+    }
+    return o;
+  }
+  const swName = (parts) => { for (const [k, [el]] of parts) { el.style.viewTransitionName = k; el.style.viewTransitionClass = 'vt-sw' + (k.startsWith('sw-c-') ? ' vt-swc' : ''); named.push(el); } };
+  function swLeave(here, there) {
+    const parts = swParts(here); swName(parts);
+    const rec = { from: here, keys: {}, sw: Object.fromEntries([...parts].map(([k, [, i]]) => [k, i])) };
+    try { sessionStorage.setItem(ST, JSON.stringify(rec)); } catch (e) { /* a plain fade */ }
+  }
+  const bez = (x1, y1, x2, y2) => (x) => { let a = 0, b = 1, t = x; const f = (p, q, u) => 3 * p * u * (1 - u) * (1 - u) + 3 * q * u * u * (1 - u) + u * u * u; for (let i = 0; i < 24; i++) { t = (a + b) / 2; if (f(x1, x2, t) < x) a = t; else b = t; } return f(y1, y2, t); };
+  // returns what to run once the browser has its pictures, or null: then it is a plain fade
+  function swArrive(here) {
+    let rec = null; try { rec = JSON.parse(sessionStorage.getItem(ST) || 'null'); } catch (e) { /* none */ }
+    if (!rec || !rec.sw || !rec.sw['sw-sky'] || !swHere(here)) return null;
+    sessionStorage.removeItem(ST); const old = rec.sw, parts = swParts(here); swName(parts); const into = here.k === 'app';
+    for (const [, [el]] of parts) { const im = el.tagName === 'IMG' ? el : el.querySelector('img'); if (im) im.decoding = 'sync'; }   // drawn with the first frame, not one later
+    const [, A] = [0, old['sw-sky']], [, B] = parts.get('sw-sky'), [bx, by, bw, bh] = B.r, [ax, ay, aw, ah] = A.r, out = 64, full = (r) => [r[0] - out, r[1] - out, r[2] + 2 * out, r[3] + 2 * out];
+    const from = into ? A.r : full(A.r), to = into ? full(B.r) : B.r, e = bez(.34, .02, .08, 1), N = 60, G = [], I = [];
+    for (let i = 0; i <= N; i++) { const u = e(i / N), [x, y, w, h] = from.map((v, k) => v + (to[k] - v) * u), sx = w / bw, sy = h / bh; G.push({ transform: `matrix(${sx},0,0,${sy},${x},${y})` }); I.push({ transform: `matrix(${1 / sx},0,0,${1 / sy},${-x / sx},${-y / sy})` }); }
+    const s0 = from[2] / bw, s1 = from[3] / bh, rr = into ? `${A.round / s0}px / ${A.round / s1}px` : `${B.round}px`;
+    css(`::view-transition-group(sw-sky){border-radius:${rr}}`);
+    if (!into) css(`::view-transition-old(sw-sky){width:${aw}px !important;height:${ah}px !important}`);
+    // one over another as they lie on Home, all the way: there they overlap, on its own page they don't
+    { const home = into ? old : Object.fromEntries([...parts].map(([k, [, i]]) => [k, i])); for (const k of new Set([...Object.keys(old), ...parts.keys()])) if (k.startsWith('sw-c-')) css(`::view-transition-group(${k}){z-index:${10 + ((home[k] && home[k].z) || 0)}}`); }
+    // aimed at the window, for the page around it (vt.css: it steps back a little as the window opens)
+    const win = into ? A.r : B.r; html.style.setProperty('--vt-ox', (win[0] + win[2] / 2).toFixed(0) + 'px'); html.style.setProperty('--vt-oy', (win[1] + win[3] / 2).toFixed(0) + 'px');
+    const cards = [...parts].filter(([k]) => k.startsWith('sw-c-')), mid = parts.get('sw-word') && parts.get('sw-word')[1].r;
+    return () => {
+      const k0 = parseFloat(getComputedStyle(html).getPropertyValue('--vtk')) || 1, D = (into ? 720 : 620) * k0;
+      const run = (part, name, frames, o) => { try { html.animate(frames, { pseudoElement: `::view-transition-${part}(${name})`, fill: 'both', ...o, duration: o.duration * (o.own ? k0 : 1), delay: (o.delay || 0) * k0 }); } catch (er) { /* it is simply there */ } };
+      run('group', 'sw-sky', G, { duration: D }); run('image-pair', 'sw-sky', I, { duration: D }); run(into ? 'old' : 'new', 'sw-sky', G, { duration: D });
+      // (the arriving picture lies on top of the leaving one: it is the one that fades)
+      if (into) run('new', 'sw-sky', [{ opacity: 0 }, { opacity: 1 }], { duration: 320, own: 1, easing: 'ease-in-out' });
+      else run('new', 'sw-sky', [{ opacity: 0 }, { opacity: 1 }], { duration: 300, own: 1, delay: 180, easing: 'ease-in-out' });
+      const SPRING = 'linear(0, .013 2%, .055 4.4%, .2 9.4%, .52 18.6%, .7 24.6%, .83 30.6%, .92 37.4%, .975 44.6%, 1.004 53%, 1.012 61%, 1.009 72%, 1.002 86%, 1)';
+      // a piece that is on both pages, from its old pose to its new one; the new picture of it is drawn from the start (it is the same picture)
+      const carry = (k, el, info, was, i) => {
+        const w = el.offsetWidth || info.r[2], h = el.offsetHeight || info.r[3];
+        const T = was.c ? `translate(${was.c[0] - w / 2}px, ${was.c[1] - h / 2}px) ${was.m === 'none' ? '' : was.m} scale(${was.w / w})` : `translate(${was.r[0] + was.r[2] / 2 - info.r[2] / 2}px, ${was.r[1] + was.r[3] / 2 - info.r[3] / 2}px) scale(${was.r[2] / info.r[2]})`;
+        try { html.animate([{ transform: T, offset: 0 }], { pseudoElement: `::view-transition-group(${k})`, duration: D * (into ? 1.12 : 1.04), delay: i * 16 * k0, easing: was.c ? SPRING : 'cubic-bezier(.34, .02, .08, 1)', fill: 'backwards' }); } catch (er) { /* it is simply there */ }
+        const im = el.tagName === 'IMG' ? el : el.querySelector('img'), own = im && im.decode ? im.decode().catch(() => {}) : Promise.resolve();
+        Promise.race([own, wait(220)]).then(() => { run('new', k, [{ opacity: 0 }, { opacity: 1 }], { duration: 130, own: 1 }); run('old', k, [{ opacity: 1 }, { opacity: 0 }], { duration: 130, own: 1 }); });
+      };
+      cards.forEach(([k, [el, info]], i) => {
+        if (old[k]) { carry(k, el, info, old[k], i); return; }
+        // one that wasn't on the other page: it comes out from behind the name, or rises into its place
+        const w = el.offsetWidth, h = el.offsetHeight, c = into && mid ? [mid[0] + mid[2] / 2, mid[1] + mid[3] / 2] : [info.c[0], info.c[1] + 26], s = into ? el.dataset.fine || 1 : 1;
+        try { html.animate([{ transform: `translate(${c[0] - w / 2}px, ${c[1] - h / 2}px) scale(${into ? .34 / s : .96})`, offset: 0 }], { pseudoElement: `::view-transition-group(${k})`, duration: D * 1.1, delay: (into ? 70 : 190) * k0, easing: SPRING, fill: 'backwards' }); } catch (er) { /* it is simply there */ }
+        run('new', k, [{ opacity: 0 }, { opacity: 1 }], { duration: 220, own: 1, delay: into ? 110 : 230 });
+      });
+      const word = parts.get('sw-word'); if (word) { if (old['sw-word']) carry('sw-word', word[0], word[1], old['sw-word'], 0); else run('new', 'sw-word', [{ opacity: 0 }, { opacity: 1 }], { duration: 240, own: 1, delay: 260 }); }
+      const rise = [{ opacity: 0, transform: 'translateY(16px)' }, { opacity: 1, transform: 'none' }];
+      if (into) run('new', 'sw-main', rise, { duration: 420, own: 1, delay: 330, easing: 'cubic-bezier(.2, .8, .2, 1)' }); else run('new', 'sw-said', rise, { duration: 360, own: 1, delay: 330, easing: 'cubic-bezier(.2, .8, .2, 1)' });
+    };
+  }
+
+  const ORDER = ['home', 'projects', 'app', 'proj', 'renders', 'gallery'];
   function types(from, to, traverse) {
     const t = [];
     if (to.k === 'proj' && from.k === 'proj') t.push('project-step');
     else if (to.k === 'proj') t.push('to-project');
     else if (from.k === 'proj') t.push('from-project');
+    if (to.k === 'app') t.push('to-app'); else if (from.k === 'app') t.push('from-app');
     if ((from.k === 'renders' && to.k === 'gallery') || (from.k === 'gallery' && to.k === 'renders')) t.push('sibling');
     if (from.k === 'home' && (to.k === 'renders' || to.k === 'gallery')) t.push('expand');
     if (to.k === 'home' && (from.k === 'renders' || from.k === 'gallery')) t.push('collapse');
@@ -497,8 +578,9 @@
     if (plain()) { e.viewTransition.ready.catch(() => {}); e.viewTransition.skipTransition(); return; }
     html.classList.remove('lb-on');   // (the old page keeps its hover states: its carried pieces are drawn from the new page anyway)
     const here = page(location.href), there = page(e.activation.entry.url), trav = e.activation.navigationType === 'traverse';
-    leave(here, there);
-    types(here, there, trav).forEach((t) => e.viewTransition.types.add(t));
+    const sw = (here.k === 'app' || there.k === 'app') && swHere(here);
+    if (sw) swLeave(here, there); else leave(here, there);
+    types(here, there, trav).filter((t) => sw || !/-app$/.test(t)).forEach((t) => e.viewTransition.types.add(t));
   });
   // Scrolling stays live while a page transition runs: Chrome steers each moving piece to its piece's live place every
   // frame, so a scroll mid-flight is followed and every piece lands where its piece is.
@@ -515,9 +597,9 @@
     const act = navigation.activation, from = act && act.from;
     if (from && from.url) {
       const here = page(location.href), there = page(from.url), trav = act.navigationType === 'traverse';
-      const plan = arrive(here, there, trav);
-      types(there, here, trav).forEach((t) => e.viewTransition.types.add(t));
-      e.viewTransition.ready.then(() => move(plan), () => {});
+      const sw = here.k === 'app' || there.k === 'app' ? swArrive(here) : null, plan = sw ? null : arrive(here, there, trav);
+      types(there, here, trav).filter((t) => sw || !/-app$/.test(t)).forEach((t) => e.viewTransition.types.add(t));
+      e.viewTransition.ready.then(sw || (() => move(plan)), () => {});
     }
     e.viewTransition.finished.finally(() => { clear(); html.classList.remove('vt'); done(); idle(release); });
   });

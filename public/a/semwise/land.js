@@ -29,7 +29,8 @@
     rest: look(0x3F4490, 0x0B0C30, 0x2C2F86, 0x7F7CC4, 0x1A1C5E), end: look(0x5C8CDA, 0x0B2A78, 0x2F6FE0, 0x6690D6, 0x174BC4), made: look(0x62656F, 0x0A0A0E, 0xAE111E, 0x918B91, 0x1C1D24),
   };
   const parts = Object.keys(TONES).map(k => $('.' + k)), tones = Object.values(TONES); let tone = DAY, hour = null, toned = -1, lit = false;
-  const sky = Sky.live($('.sky'), {shape: {...DAY, turn: 180, band: 1.05, depth: 1.66, relief: .6, front: 1.4}, tone: () => tone, changed: () => { Land.lite(); if (!lit) { lit = true; setTimeout(() => root.classList.add('live'), 800); } }});
+  // (while the way in from Home is still running, nothing heavy: the sky comes alive after it)
+  let sky = null; const dawn = () => { sky = Sky.live($('.sky'), {shape: {...DAY, turn: 180, band: 1.05, depth: 1.66, relief: .6, front: 1.4}, tone: () => tone, changed: () => { Land.lite(); if (!lit) { lit = true; setTimeout(() => root.classList.add('live'), 800); } }}); }; if (window.__quiet) window.__quiet(dawn); else dawn();
   // each part's own light is there by the time its first words are in the middle of the screen
   const clockOf = () => { let h = 0; for (let i = 1; i < parts.length; i++) h += ease(clamp((innerHeight * 1.02 - parts[i].getBoundingClientRect().top) / (innerHeight * .72))); return h; };
   const light = v => { v = Math.round(v * 60) / 60; if (v === toned) return; toned = v; const i = Math.min(tones.length - 2, Math.floor(v)); tone = Sky.mix(tones[i], tones[i + 1], v - i); if (sky) sky.again(); };
@@ -242,7 +243,7 @@
     if (more && !document.hidden) wake(); else last = 0;
   }
   // the small button stands in for the large one wherever that isn't on screen; it keeps out of the way of his card
-  const near = new Map(), large = [$('.get', mid), $('.end .get'), $('.made .bc')], seeing = new IntersectionObserver(es => { es.forEach(e => near.set(e.target, e.isIntersecting)); keep.classList.toggle('on', ![...near.values()].some(Boolean)); }, {rootMargin: '-10px 0px'}); large.forEach(b => seeing.observe(b));
+  const near = new Map(), large = [$('.get', mid), $('.end .get'), $('.made footer')], seeing = new IntersectionObserver(es => { es.forEach(e => near.set(e.target, e.isIntersecting)); keep.classList.toggle('on', ![...near.values()].some(Boolean)); }, {rootMargin: '-10px 0px'}); large.forEach(b => seeing.observe(b));
   new IntersectionObserver(es => hero.classList.toggle('away', !es[0].isIntersecting)).observe(hero);
   addEventListener('scroll', wake, {passive: true}); document.addEventListener('visibilitychange', () => { last = 0; wake(); }); let wide = 0;
   const again = () => { if (stage.clientWidth !== wide || !TALL.matches) { wide = stage.clientWidth; layout(); } if (cur) { fill(cur.it); drawSheet(); } wake(); };
@@ -250,9 +251,11 @@
 
   document.addEventListener('card:out', () => { if (sky) sky.hold(2); }); document.addEventListener('card:home', () => { if (sky) sky.hold(0); });      // the hand has all of the device
 
-  const Land = window.__land = {T, sky, M, openSheet, still, TALL, clamp, lerp, $, $$, D, wake, lite: () => root.classList.toggle('lite', !!sky && sky.step > 2), at(u) { M.rest(u); if (cur) drawSheet(); }, passAt(u) { G.rest(u); if (pressed) drawPass(); }, G, wide: wide_, get busy() { return !!(cur || pressed); }, get shown() { return cur ? cur.i : null; }, get dealing() { return dealing.length > 0; }, get pass() { return G.at; }, get hour() { return hour; }, get beat() { return sky && sky.beat; }};
+  const Land = window.__land = {T, get sky() { return sky; }, M, openSheet, still, TALL, clamp, lerp, $, $$, D, wake, lite: () => root.classList.toggle('lite', !!sky && sky.step > 2), at(u) { M.rest(u); if (cur) drawSheet(); }, passAt(u) { G.rest(u); if (pressed) drawPass(); }, G, wide: wide_, get busy() { return !!(cur || pressed); }, get shown() { return cur ? cur.i : null; }, get dealing() { return dealing.length > 0; }, get pass() { return G.at; }, get hour() { return hour; }, get beat() { return sky && sky.beat; }};
   // the landing begins when all it is made of is there: the lettering, as the cards keep clear of the words, and the cards' own pictures.
   // Until then there is the sky and the words, and nothing else. A slow line waits six seconds at most
+  // (come from Home, whose pictures these are: they are there at once, as they are what flew in)
+  const arrived = root.classList.contains('arrived'); if (arrived) { came = true; T.forEach(t => { $('img', t.el).decoding = 'sync'; t.el.dataset.fine = FINE; }); }
   wide = stage.clientWidth; layout(); const ready = Promise.all([document.fonts ? document.fonts.ready : 0, ...T.filter(t => t.on).map(t => { const m = $('img', t.el); return m.decode ? m.decode().catch(() => {}) : 0; })]);
   Promise.race([ready, new Promise(r => setTimeout(r, 6000))]).then(() => { wide = stage.clientWidth; layout(); open(); });
   addEventListener('load', () => (window.requestIdleCallback || (f => setTimeout(f, 600)))(() => { if (!Sky.LITTLE && !(navigator.connection && navigator.connection.saveData)) T.forEach(t => t.on && warm('s' + t.i)); }));

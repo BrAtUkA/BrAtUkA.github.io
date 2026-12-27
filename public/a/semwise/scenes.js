@@ -22,6 +22,8 @@
   // Android; the phone's own time goes on with them. Every third one opens by itself, so that nobody has to be told it can be ──
   const news = $('.news'), sc = $('.news .sc'), pile = $('.pile'), rows = $$('li', pile), alerts = $$('.alert', pile), kinds = $$('.kinds a'), times = $$('time', pile), stamps = times.map(t => Date.parse(t.dateTime + 'Z')), app = $('.news .app'), shots = $$('img', app), asides = $$('.aside p'), time = $$('.lk-time i'), date = $('.lk-date'), clock = $('.news .bar span'), N = rows.length, SEEN = 4;
   let told = 3, tall = [], up = false, since = 0;
+  // it is asleep until it is come to, then it wakes with what has come in
+  new IntersectionObserver((es, o) => { if (es[0].isIntersecting) { o.disconnect(); news.classList.add('waking', 'awake'); setTimeout(() => news.classList.remove('waking'), 2000); } }, {threshold: .3}).observe(news);
   const ago = ms => { const m = (ms < 0 ? ms + 60 * 864e5 : ms) / 6e4; return m < 1 ? 'now' : m < 60 ? Math.floor(m) + 'm' : m < 1440 ? Math.floor(m / 60) + 'h' : m < 10080 ? Math.floor(m / 1440) + 'd' : Math.floor(m / 10080) + 'w'; };
   const says = i => { const d = new Date(stamps[i]); return `${(d.getUTCHours() + 11) % 12 + 1}:${String(d.getUTCMinutes()).padStart(2, '0')}`; }, DAY = {weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC'};
   const measure = () => { tall = rows.map(r => r.offsetHeight); };
@@ -29,7 +31,7 @@
     if (up) shut(); told = i; let y = 0; const gap = tall[0] ? Math.max(2, Math.round(sc.clientWidth / 412 * 3)) : 3;
     for (let age = 0; age < N; age++) {
       const k = (i - age + N) % N, li = rows[k], S = li.style; if (age > SEEN) { li.className = 'wait'; alerts[k].inert = true; continue; }
-      li.className = quiet ? 'set' : ''; S.setProperty('--y', Math.round(y) + 'px'); S.setProperty('--o', age < SEEN ? 1 : 0); S.zIndex = N - age; alerts[k].inert = age >= SEEN; alerts[k].style.setProperty('--rt', age ? 7 : 26); alerts[k].style.setProperty('--rb', age === SEEN - 1 ? 26 : 7); times[k].textContent = ago(stamps[i] - stamps[k]); y += tall[k] + gap;
+      li.className = quiet ? 'set' : ''; S.setProperty('--n', age); S.setProperty('--y', Math.round(y) + 'px'); S.setProperty('--o', age < SEEN ? 1 : 0); S.zIndex = N - age; alerts[k].inert = age >= SEEN; alerts[k].style.setProperty('--rt', age ? 7 : 26); alerts[k].style.setProperty('--rb', age === SEEN - 1 ? 26 : 7); times[k].textContent = ago(stamps[i] - stamps[k]); y += tall[k] + gap;
     }
     const t = says(i).padStart(5, '\u2007'); time.forEach((c, k) => { swap(c, t[k], true, quiet); c.classList.toggle('none', t[k] === '\u2007'); }); date.textContent = new Date(stamps[i]).toLocaleDateString('en-GB', DAY);
     kinds.forEach(b => { const on = +b.dataset.k === i; b.classList.toggle('on', on); if (on) b.setAttribute('aria-current', 'true'); else b.removeAttribute('aria-current'); }); fetch_(i);
@@ -41,8 +43,9 @@
     if (up || i < 0) return; const a = alerts[i].getBoundingClientRect(), s = sc.getBoundingClientRect(); app.classList.add('set'); app.style.setProperty('--t', (a.top - s.top).toFixed(1) + 'px'); app.style.setProperty('--b', (s.bottom - a.bottom).toFixed(1) + 'px'); app.style.setProperty('--t0', ((a.top - s.top) * .3).toFixed(1)); const its = alerts[i].cloneNode(true); its.tabIndex = -1; its.setAttribute('aria-hidden', 'true'); $('.alert', app)?.remove(); app.append(its);
     up = true; shots.forEach((m, k) => { m.classList.toggle('on', k === i); }); clock.textContent = says(told); void app.offsetWidth; app.classList.remove('set'); void app.offsetWidth; sc.classList.add('open'); news.classList.add('open'); aside(i); home.tabIndex = 0; pile.inert = true; since = 0;
   }
-  function shut() { if (!up) return; up = false; sc.classList.remove('open'); news.classList.remove('open'); aside(-1); home.tabIndex = -1; pile.inert = false; }
-  const home = $('.home'), telling = plays(news, 2700, () => { if (up) { shut(); return 1100; } if (++since > 2) { openUp(told); return 4200; } tell((told + 1) % N); });
+  function shut() { if (!up) return; up = false; { const k = shots.findIndex(m => m.classList.contains('on')), its = rows[k], t = pile.offsetTop + parseFloat(its.style.getPropertyValue('--y') || 0); app.style.setProperty('--t', t + 'px'); app.style.setProperty('--b', sc.clientHeight - t - its.offsetHeight + 'px'); }      // to where it lies, though it may have been pressed on its way there
+    sc.classList.remove('open'); news.classList.remove('open'); aside(-1); home.tabIndex = -1; pile.inert = false; }
+  const home = $('.home'), telling = plays(news, 3000, () => { if (up) { shut(); return 1100; } if (++since > 2) { openUp(told); return 4200; } tell((told + 1) % N); });
   const byHand = () => { telling.rest(true); clearTimeout(back); back = setTimeout(() => telling.rest(false), up ? 9000 : 4000); }; let back = 0;
   alerts.forEach((b, i) => { b.onclick = () => { openUp(i); byHand(); }; }); app.onclick = home.onclick = () => { shut(); byHand(); }; kinds.forEach(b => { b.onclick = e => { e.preventDefault(); const i = +b.dataset.k; if (i === told && !up) openUp(i); else tell(i); byHand(); }; b.onkeydown = e => { if (e.key === ' ') { e.preventDefault(); b.click(); } }; }); addEventListener('keydown', e => { if (e.key === 'Escape' && up) { shut(); byHand(); } });
   sc.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse') { clearTimeout(back); telling.rest(true); } }); sc.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') telling.rest(false); }); news.addEventListener('focusin', e => { if (e.target.matches(':focus-visible')) telling.rest(true); }); news.addEventListener('focusout', () => telling.rest(false));
@@ -81,20 +84,31 @@
 
   // ── the semester, a chapter at a time: the one that crosses the middle of the screen is being read. The phone turns to its screen as
   // the app's own screens come, whole from the right, and goes back the way it came; and what it is about lifts out ──
-  const chs = $$('.ch'), turns = $('.turns'), pages = $$('.turn'), lifts = pages.map((_, i) => $('.l' + i, turns)); let which = 0;
-  function show(i, at) { which = i; turns.classList.toggle('day-lit', !!chs[i].dataset.light); pages.forEach((p, k) => { p.classList.toggle('on', k === i); p.classList.toggle('was', k < i); }); lifts.forEach((l, k) => { if (l) l.classList.toggle('on', k === i && !at); }); }
+  const chs = $$('.ch'), turns = $('.turns'), pages = $$('.turn'), lifts = pages.map((_, i) => $('.l' + i, turns)); let which = 0, page = 0, busy = false;
+  const turn = i => { page = i; turns.classList.toggle('day-lit', !!chs[i].dataset.light); pages.forEach((p, k) => { p.classList.toggle('on', k === i); p.classList.toggle('was', k < i); }); };
+  const isUp = k => !lifts[k] || lifts[k].classList.contains('on'), raise = k => { if (lifts[k]) { lifts[k].classList.add('out', 'on'); pages[k].classList.add('lifted'); } }, wait = ms => new Promise(r => setTimeout(r, ms)), frame = () => new Promise(r => requestAnimationFrame(r));
+  // back into its screen: it is taken for a part of it again only once it lies there, however slowly this machine draws
+  async function lower(k) { const l = lifts[k]; if (!l || !l.classList.contains('out')) return; l.classList.remove('on'); await Promise.allSettled(l.getAnimations().map(a => a.finished)); if (l.classList.contains('on')) return; await frame(); l.classList.remove('out'); pages[k].classList.remove('lifted'); }
+  // first the card goes back, then the screen turns, then the next one's card comes out. However far the page is flung meanwhile, it goes on to the one being read
+  async function show(i, at) { which = i; if (at) { turn(i); return; } if (busy) return; busy = true; while (page !== which || !isUp(page)) { if (page !== which) { await lower(page); const to = which; if (to !== page) { turn(to); await wait(still.matches ? 0 : 400); } if (which !== to) continue; } raise(page); } busy = false; }
   const reading = new IntersectionObserver(es => { for (const e of es) if (e.isIntersecting) { if (TALL.matches) continue; show(+e.target.dataset.k); } }, {rootMargin: '-50% 0px -50% 0px'}); chs.forEach(c => reading.observe(c)); show(0, true);
   // a phone's own chapters: each lifts its card once, when most of it is in sight
-  const lifting = new IntersectionObserver(es => { for (const e of es) if (e.isIntersecting) { $('.lift', e.target)?.classList.add('on'); $('.hole', e.target)?.classList.add('on'); lifting.unobserve(e.target); } }, {threshold: .55}); chs.forEach(c => lifting.observe($('.own', c)));
+  const lifting = new IntersectionObserver(es => { for (const e of es) if (e.isIntersecting) { $('.lift', e.target)?.classList.add('out', 'on'); $('.hole', e.target)?.classList.add('on'); lifting.unobserve(e.target); } }, {threshold: .55}); chs.forEach(c => lifting.observe($('.own', c)));
   new IntersectionObserver((es, o) => { if (es[0].isIntersecting) { for (const m of $$('.rest img')) if (m.offsetParent) { m.loading = 'eager'; if (m.decode) m.decode().catch(() => {}); } turns.classList.add('ready'); o.disconnect(); } }, {rootMargin: '100% 0px'}).observe($('.rest'));
 
-  const again = () => { measure(); tell(told, true); void pile.offsetWidth; }; let wide = L.wide();
-  addEventListener('resize', () => { if (L.wide() !== wide) { wide = L.wide(); again(); } }); if (document.fonts) document.fonts.ready.then(again); again();
+  // Both phones sit on whole points of this very screen. Between two of them, as they came to lie on a screen at 125%, the browser moved
+  // the drawn phone by a part of a point whenever something on it began to move, and back when it was done
+  function seat() {
+    const d = devicePixelRatio || 1, q = v => Math.round(v * d) / d; document.documentElement.style.setProperty('--px', 1 / d + 'px');
+    for (const [box, it, from] of [[$('.news .show'), $('.news .ph'), null], [turns, turns, $('.stick')]]) { box.style.removeProperty('--w'); it.style.left = it.style.top = ''; const r = it.getBoundingClientRect(); if (!r.width) continue; box.style.setProperty('--w', Math.floor(r.width * d) / d + 'px'); const p = it.getBoundingClientRect(), m = new DOMMatrix(getComputedStyle(it).transform), x = p.left - m.e, y = p.top - m.f - (from ? from.getBoundingClientRect().top : -scrollY); it.style.left = (q(x) - x).toFixed(3) + 'px'; it.style.top = (q(y) - y).toFixed(3) + 'px'; }
+  }
+  const again = () => { seat(); measure(); tell(told, true); void pile.offsetWidth; }; let wide = L.wide();
+  let high = innerHeight, dense = devicePixelRatio; addEventListener('resize', () => { if (L.wide() !== wide || devicePixelRatio !== dense || (innerHeight !== high && !TALL.matches)) { wide = L.wide(); high = innerHeight; dense = devicePixelRatio; again(); } }); if (document.fonts) document.fonts.ready.then(again); again();
 
   // things that happen once, as they come into view
   const enter = new IntersectionObserver(es => { for (const e of es) if (e.isIntersecting) { e.target.classList.add('up'); enter.unobserve(e.target); } }, {threshold: .14}); $$('.kin').forEach(e => enter.observe(e)); new IntersectionObserver((es, o) => { if (es[0].isIntersecting) { shown(); o.disconnect(); } }, {threshold: .4}).observe(board);
 
-  L.scenes = {tell, openUp, shut, show, be, grade, telling, passing, get up() { return up; }, get told() { return told; }, get which() { return which; }, get room() { return room; }};
+  L.scenes = {tell, openUp, shut, show, be, grade, telling, passing, get up() { return up; }, get told() { return told; }, get which() { return which; }, get room() { return room; }, get turning() { return busy; }};
   // ?fps: a small readout, to be looked at on a slow phone. Frames a second, the longest frame, and how far the sky has stepped down
   if (/[?&]fps/.test(location.search)) {
     const b = document.body.appendChild(document.createElement('div')); b.style.cssText = 'position:fixed;z-index:99;left:8px;top:8px;padding:6px 10px;border-radius:10px;background:#000c;color:#fff;font:600 13px/1.4 monospace;pointer-events:none;white-space:pre'; let n = 0, worst = 0, t = performance.now(), last = t, low = 999, all = [];
