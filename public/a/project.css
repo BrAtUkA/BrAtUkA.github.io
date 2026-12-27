@@ -9,10 +9,12 @@
   background:radial-gradient(55% 90% at 78% 0%, rgba(255, 58, 78, .09), transparent 70%),
              repeating-linear-gradient(90deg, rgba(255, 255, 255, .022) 0 1px, transparent 1px clamp(22px, 2.5vw, 40px));
   -webkit-mask-image:linear-gradient(180deg, #000 35%, transparent);mask-image:linear-gradient(180deg, #000 35%, transparent)}   /* the hero's reeds, as a faint echo */
-.p-kick{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;margin:0 0 clamp(16px, 2vw, 24px);text-transform:uppercase;letter-spacing:.12em}
+.p-kick{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;margin:0 0 clamp(16px, 2vw, 24px)}
 .p-kick a{color:var(--bone);transition:color .2s}
 :where(:root:not(.vt)) .p-kick a:hover{color:var(--signal)}
-.p-kick span{color:#4d4246}
+.p-kick span{color:var(--ash)}
+.p{overflow-x:clip}
+.nf{min-height:calc(100svh - 130px);display:grid;align-content:center}
 .p-hero h1{display:flex;align-items:center;gap:clamp(14px, 1.8vw, 24px);margin:0;font-size:var(--t-sec);font-weight:500;letter-spacing:-.04em;line-height:.95}
 .p-icon{width:clamp(42px, 5vw, 68px);height:auto;flex:none;border-radius:22%;box-shadow:0 10px 30px -12px #000}
 .p-tag{margin:clamp(14px, 1.8vw, 22px) 0 0;font-size:var(--t-l);line-height:1.42;color:var(--ash);text-wrap:pretty}
@@ -35,12 +37,12 @@
 .p-rail{position:sticky;top:28px;font-size:var(--t-s)}
 .p-facts{display:grid;gap:14px;margin:0}
 .p-facts div{padding-top:10px;border-top:1px solid var(--hair)}
-.p-facts dt{font-family:var(--f-mono);font-size:var(--t-xs);letter-spacing:.08em;text-transform:uppercase;color:var(--ash)}
+.p-facts dt{color:var(--ash)}
 .p-facts dd{margin:4px 0 0;line-height:1.45}
 .p-facts dd a{color:var(--bone);background-image:linear-gradient(var(--hair), var(--hair));background-size:100% 1px;background-repeat:no-repeat;background-position:0 100%;transition:color .2s, background-image .2s}
 :where(:root:not(.vt)) .p-facts dd a:hover{color:var(--signal)}
 .p-toc{margin-top:36px}
-.p-toc > p{margin:0;text-transform:uppercase;letter-spacing:.08em}
+.p-toc > p{margin:0}
 .p-toc ol{display:grid;gap:1px;margin:10px 0 0;padding:0;list-style:none}
 .p-toc a{display:block;padding:5px 0 5px 12px;border-left:1px solid var(--hair);color:var(--ash);line-height:1.35;transition:color .2s, border-color .2s}
 :where(:root:not(.vt)) .p-toc a:hover,.p-toc a.on{color:var(--bone)}
@@ -67,7 +69,7 @@
   overflow:hidden;border:1px solid var(--hair);border-radius:12px;background:var(--hair)}
 .p-stats div{padding:22px 20px 20px;background:var(--void)}
 .p-stats dt{font-size:var(--t-xl);font-weight:500;letter-spacing:-.035em;line-height:1}
-.p-stats dd{margin:10px 0 0;font-family:var(--f-mono);font-size:var(--t-xs);line-height:1.45;letter-spacing:.03em;color:var(--ash)}
+.p-stats dd{margin:10px 0 0;font-size:var(--t-s);line-height:1.45;color:var(--ash)}
 
 /* ── figures ── */
 .p-figs{display:grid;gap:clamp(16px, 2.4vw, 28px);margin:clamp(30px, 4vw, 48px) 0}
@@ -77,7 +79,7 @@
 .p-figs.row{grid-template-columns:repeat(auto-fit, minmax(0, max-content));justify-content:start;gap:clamp(20px, 4vw, 48px)}
 .p-figs.grid{grid-template-columns:repeat(auto-fill, minmax(min(132px, 40%), 1fr));gap:clamp(12px, 1.6vw, 20px)}
 .p-figs.grid .m{width:100% !important}
-.p-figs.grid figcaption{margin-top:8px;font-family:var(--f-mono);font-size:var(--t-xs)}
+.p-figs.grid figcaption{margin-top:8px}
 .p-fi{min-width:0;margin:0}
 .p-fi .m video{border-radius:inherit}
 
@@ -94,25 +96,24 @@
 .p-cmp-l::after{content:"";position:absolute;top:50%;left:50%;width:34px;height:34px;margin:-17px 0 0 -17px;border-radius:50%;
   background:var(--bone) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23060405' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m9 7-5 5 5 5M15 7l5 5-5 5'/%3E%3C/svg%3E") center/18px no-repeat;
   box-shadow:0 6px 18px rgba(0, 0, 0, .45)}
-.p-cmp-t{position:absolute;top:12px;padding:3px 8px;border-radius:6px;background:rgba(6, 4, 5, .72);font-family:var(--f-mono);font-size:var(--t-xs);color:var(--bone);pointer-events:none}
+.p-cmp-t{position:absolute;top:12px;padding:3px 8px;border-radius:6px;background:rgba(6, 4, 5, .72);font-size:var(--t-s);color:var(--bone);pointer-events:none}
 .p-cmp-t.a{left:12px}
 .p-cmp-t.b{right:12px}
 .p-cmp input[type=range]{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:ew-resize}
 .p-cmp-c{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin:18px auto 0;max-width:640px}
 .p-cmp-c button{display:inline-flex;align-items:center;gap:7px;padding:6px 11px 6px 7px;border:1px solid var(--hair);border-radius:999px;background:transparent;
-  font:inherit;font-family:var(--f-mono);font-size:var(--t-xs);color:var(--ash);cursor:pointer;transition:color .2s, border-color .2s}
+  font:inherit;font-size:var(--t-s);color:var(--ash);cursor:pointer;transition:color .2s, border-color .2s}
 .p-cmp-c button i{width:14px;height:14px;border-radius:50%;background:var(--c);box-shadow:inset 0 0 0 1px rgba(255, 255, 255, .18)}
 :where(:root:not(.vt)) .p-cmp-c button:hover{color:var(--bone)}
 .p-cmp-c button[aria-pressed=true]{color:var(--bone);border-color:#4a3c41}
 .p-cmp figcaption{max-width:68ch;margin:14px auto 0;text-align:center;font-size:var(--t-s);line-height:1.55;color:var(--ash)}
 .p-fi figcaption,.p-dg figcaption{max-width:68ch;margin-top:12px;font-size:var(--t-s);line-height:1.55;color:var(--ash)}
-.p-figs.row figcaption{font-family:var(--f-mono);font-size:var(--t-xs)}
 
 /* ── diagrams (inline SVG, drawn in when they come into view) ── */
 .p-dg{margin:clamp(32px, 4vw, 52px) 0;padding:clamp(18px, 3vw, 34px);border:1px solid var(--hair);border-radius:14px;background:linear-gradient(180deg, #0b0708, #070405)}
 .p-dg .dgw{overflow-x:auto;scrollbar-width:thin;-webkit-overflow-scrolling:touch}
 .dg{display:block;width:100%;min-width:680px;height:auto;overflow:visible}
-.dg text{font-family:var(--f-mono);font-size:12px;fill:var(--ash)}
+.dg text{font-family:var(--f-sans);font-size:12.5px;fill:var(--ash)}
 .dg .dg-lane{font-size:12.5px;fill:var(--bone)}
 .dg .dg-axis,.dg .dg-note{font-size:11px;fill:#a2979b}
 .dg .dg-sleep-t{font-size:11.5px;fill:#a2979b}

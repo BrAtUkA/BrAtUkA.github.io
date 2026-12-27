@@ -31,7 +31,7 @@
 .cta-btn{display:inline-flex;align-items:center;gap:14px;min-height:52px;padding:0 22px 0 26px;border-radius:999px;border:1px solid rgba(255,255,255,.14);
   background:rgba(12,9,10,.72);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);color:var(--bone);font-size:var(--t-s);font-weight:500;letter-spacing:.005em;
   transition:border-color .3s, background-color .3s}
-.cta-btn .n{font-family:var(--f-mono);font-size:var(--t-xs);color:var(--ash);letter-spacing:.04em}
+.cta-btn .n{color:var(--ash)}
 .cta-btn svg{width:18px;height:18px;transition:transform .45s cubic-bezier(.2,.7,.2,1)}
 :where(:root:not(.vt)) .cta-btn:hover{border-color:var(--signal);background:rgba(28,10,13,.8)}
 :where(:root:not(.vt)) .cta-btn:hover svg{transform:translateX(4px)}
@@ -109,7 +109,7 @@ html{scrollbar-gutter:stable}
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:transform .45s cubic-bezier(.25,.8,.25,1)}
 .lb-cap.in{text-shadow:0 1px 10px rgba(0,0,0,.7)}
 .lb-cap .what:empty{display:none}
-.lb-cap .when{font-family:var(--f-mono);font-size:var(--t-xs);letter-spacing:.06em;color:var(--ash)}
+.lb-cap .when{font-size:var(--t-s);color:var(--ash)}
 .lb-cap.in .when{color:rgba(236,230,227,.75)}
 .lb-g{position:absolute;left:0;top:0;width:28px;height:28px;color:var(--bone);opacity:.32;transition:opacity .3s, transform .45s cubic-bezier(.25,.8,.25,1)}
 .lb-g svg{width:28px;height:28px;display:block}

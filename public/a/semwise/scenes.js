@@ -1,43 +1,56 @@
 // Semwise's page, second half: what it tells you, half a mark, know where to be, and everything else. land.js comes first.
 //
-// No scene here is driven by scrolling: one that is can be flung past, and was. Each is a screen high, shows all it has at
-// once, and plays by itself while it is in sight; a hand on it stops it. What changes is which one is on: the browser then
-// moves each to its place by itself (CSS transitions on transform and opacity).
+// What a scene shows never depends on how fast the page goes by: the scroll only says which chapter is being read, and the
+// browser then moves each thing to its place by itself (CSS transitions on transform and opacity).
 (() => {
   const L = window.__land; if (!L) return; const {$, $$, D, TALL, still, clamp, lerp} = L;
   // something that goes on to its next every so often, while it can be seen and nobody is at it
   function plays(where, every, next) {
     let timer = 0, seen = false, at = false, over = false; const ready = () => seen && !at && !over && !document.hidden && !L.busy && !still.matches;
-    const go = (ms = every) => { clearTimeout(timer); where.classList.toggle('plays', ready()); if (ready()) timer = setTimeout(() => { if (ready()) next(); go(); }, ms); };
+    const go = (ms = every) => { clearTimeout(timer); where.classList.toggle('plays', ready()); if (ready()) timer = setTimeout(() => { go(ready() && next() || every); }, ms); };
     new IntersectionObserver(es => { seen = es[0].isIntersecting; go(); }, {threshold: .35}).observe(where); document.addEventListener('visibilitychange', () => go()); document.addEventListener('land:quiet', () => go());
     return {go, rest(on) { if (at !== on) { at = on; go(); } }, stop() { over = true; go(); }, get on() { return ready(); }};
   }
 
-  // ── what it tells you: each one rises from below, and pushes those before it up and away. Four are there at any moment ──
-  const news = $('.news'), pile = $('.pile'), rows = $$('li', pile), kinds = $$('.kinds b'), times = $$('time', pile), stamps = times.map(t => Date.parse(t.dateTime + 'Z')), N = rows.length, SEEN = 4; let told = 3, tall = [], space = 1e4;
-  const ago = ms => { const m = (ms < 0 ? ms + 60 * 864e5 : ms) / 6e4; return m < 1 ? 'now' : m < 60 ? Math.floor(m) + 'm' : m < 1440 ? Math.floor(m / 60) + 'h' : m < 10080 ? Math.floor(m / 1440) + 'd' : Math.floor(m / 10080) + 'w'; };
-  const size = age => 1 - Math.min(age, SEEN) * .05, gap = () => TALL.matches ? 9 : 13;
-  function tell(i, quiet) {
-    told = i; let y = 0;
-    for (let age = 0; age < N; age++) {
-      const k = (i - age + N) % N, li = rows[k], h = tall[k] * size(age), S = li.style; if (age > SEEN) { li.className = 'wait'; $('.alert', li).inert = true; continue; }
-      li.className = quiet ? 'set' : ''; S.setProperty('--y', -Math.round(y) + 'px'); S.setProperty('--s', size(age).toFixed(3)); const over = age === SEEN || y + h > space + h * .22; S.setProperty('--o', over ? 0 : [1, .96, .86, .66][age]); S.zIndex = N - age; $('.alert', li).inert = over; times[k].textContent = ago(stamps[i] - stamps[k]); y += h + gap();
-    }
-    kinds.forEach(b => b.classList.toggle('on', +b.dataset.k === i));
-  }
-  // as high as four usual neighbours are, and always so: nothing under it moves. Where the four are long, the oldest goes sooner
-  const measure = () => { pile.style.width = ''; pile.style.width = Math.floor(pile.getBoundingClientRect().width / 2) * 2 + 'px'; for (const b of $$('.alert', pile)) { b.style.height = ''; b.style.height = Math.ceil(parseFloat(getComputedStyle(b).height)) + 'px'; } tall = rows.map(r => r.offsetHeight); const all = rows.map((_, i) => { let h = 0; for (let a = 0; a < SEEN; a++) h += tall[(i - a + N) % N] * size(a) + (a ? gap() : 0); return h; }).sort((a, b) => a - b); space = Math.ceil(all[Math.floor(N * .6)]); pile.style.height = space + 'px'; pile.style.left = pile.style.top = ''; const r = pile.getBoundingClientRect(), D = devicePixelRatio || 1, off = v => (Math.round(v * D) / D - v).toFixed(4) + 'px'; pile.style.left = off(r.left); pile.style.top = off(r.top + scrollY); };      // on whole points of the screen, so that an alert that comes home is the very picture that left
-  const telling = plays(news, 2600, () => tell((told + 1) % N));
-  pile.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse') telling.rest(true); }); pile.addEventListener('pointerleave', () => telling.rest(false)); pile.addEventListener('focusin', e => telling.rest(e.target.matches(':focus-visible'))); pile.addEventListener('focusout', () => telling.rest(false));
-
-  // ── half a mark: every answer is the app's own, looked up ──
-  const board = $('.board'), range = $('#final'), squares = $$('.hundred i'), stops = $$('.stops button'), letterEl = $('#letter'), gpa = $('#cgpa'), note = $('#note'), steps = $$('.dial button'); let letter = '', total = 0, sliding = 0, touched = false;
-  const NEED = stops.map(b => [b.textContent, +b.dataset.to]).sort((p, q) => p[1] - q[1]), a_ = l => (/^[AF]/.test(l) ? 'An ' : 'A ') + l;
   // one character gives way to another: the new one comes from the side the number is going to
   function swap(cell, text, up, quiet) {
     const all = $$('b', cell), was = all.pop(); all.forEach(e => e.remove()); if (was.textContent === text) return; const now = document.createElement('b'); now.textContent = text; if (quiet || still.matches) { cell.replaceChildren(now); return; }
     cell.append(now); now.animate([{transform: `translateY(${up ? 110 : -110}%)`}, {transform: 'none'}], {duration: 460, easing: 'cubic-bezier(.2,1.2,.35,1)'}); was.animate([{transform: 'none'}, {transform: `translateY(${up ? -110 : 110}%)`}], {duration: 230, easing: 'cubic-bezier(.5,0,.9,.5)', fill: 'forwards'}).finished.then(() => was.remove(), () => {});
   }
+
+  // ── what it tells you: a phone on a table, as the semester goes by. Each alert comes in at the top and the others make room, as on
+  // Android; the phone's own time goes on with them. Every third one opens by itself, so that nobody has to be told it can be ──
+  const news = $('.news'), sc = $('.news .sc'), pile = $('.pile'), rows = $$('li', pile), alerts = $$('.alert', pile), kinds = $$('.kinds a'), times = $$('time', pile), stamps = times.map(t => Date.parse(t.dateTime + 'Z')), app = $('.news .app'), shots = $$('img', app), asides = $$('.aside p'), time = $$('.lk-time i'), date = $('.lk-date'), clock = $('.news .bar span'), N = rows.length, SEEN = 4;
+  let told = 3, tall = [], up = false, since = 0;
+  const ago = ms => { const m = (ms < 0 ? ms + 60 * 864e5 : ms) / 6e4; return m < 1 ? 'now' : m < 60 ? Math.floor(m) + 'm' : m < 1440 ? Math.floor(m / 60) + 'h' : m < 10080 ? Math.floor(m / 1440) + 'd' : Math.floor(m / 10080) + 'w'; };
+  const says = i => { const d = new Date(stamps[i]); return `${(d.getUTCHours() + 11) % 12 + 1}:${String(d.getUTCMinutes()).padStart(2, '0')}`; }, DAY = {weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC'};
+  const measure = () => { tall = rows.map(r => r.offsetHeight); };
+  function tell(i, quiet) {
+    if (up) shut(); told = i; let y = 0; const gap = tall[0] ? Math.max(2, Math.round(sc.clientWidth / 412 * 3)) : 3;
+    for (let age = 0; age < N; age++) {
+      const k = (i - age + N) % N, li = rows[k], S = li.style; if (age > SEEN) { li.className = 'wait'; alerts[k].inert = true; continue; }
+      li.className = quiet ? 'set' : ''; S.setProperty('--y', Math.round(y) + 'px'); S.setProperty('--o', age < SEEN ? 1 : 0); S.zIndex = N - age; alerts[k].inert = age >= SEEN; alerts[k].style.setProperty('--rt', age ? 7 : 26); alerts[k].style.setProperty('--rb', age === SEEN - 1 ? 26 : 7); times[k].textContent = ago(stamps[i] - stamps[k]); y += tall[k] + gap;
+    }
+    const t = says(i).padStart(5, '\u2007'); time.forEach((c, k) => { swap(c, t[k], true, quiet); c.classList.toggle('none', t[k] === '\u2007'); }); date.textContent = new Date(stamps[i]).toLocaleDateString('en-GB', DAY);
+    kinds.forEach(b => { const on = +b.dataset.k === i; b.classList.toggle('on', on); if (on) b.setAttribute('aria-current', 'true'); else b.removeAttribute('aria-current'); }); fetch_(i);
+  }
+  // its screen is fetched and unpacked as the alert comes, not as it's pressed: it used to arrive after the phone had opened
+  const got = new Set(), fetch_ = i => { for (const k of [i, (i + 1) % N, (i + 2) % N]) if (near && !got.has(k)) { got.add(k); shots[k].loading = 'eager'; if (shots[k].decode) shots[k].decode().catch(() => got.delete(k)); } }; let near = false;
+  const aside = i => asides.forEach(p => p.classList.toggle('on', i < 0 ? !p.dataset.k : +p.dataset.k === i));
+  function openUp(i) {
+    if (up || i < 0) return; const a = alerts[i].getBoundingClientRect(), s = sc.getBoundingClientRect(); app.classList.add('set'); app.style.setProperty('--t', (a.top - s.top).toFixed(1) + 'px'); app.style.setProperty('--b', (s.bottom - a.bottom).toFixed(1) + 'px'); app.style.setProperty('--t0', ((a.top - s.top) * .3).toFixed(1)); const its = alerts[i].cloneNode(true); its.tabIndex = -1; its.setAttribute('aria-hidden', 'true'); $('.alert', app)?.remove(); app.append(its);
+    up = true; shots.forEach((m, k) => { m.classList.toggle('on', k === i); }); clock.textContent = says(told); void app.offsetWidth; app.classList.remove('set'); void app.offsetWidth; sc.classList.add('open'); news.classList.add('open'); aside(i); home.tabIndex = 0; pile.inert = true; since = 0;
+  }
+  function shut() { if (!up) return; up = false; sc.classList.remove('open'); news.classList.remove('open'); aside(-1); home.tabIndex = -1; pile.inert = false; }
+  const home = $('.home'), telling = plays(news, 2700, () => { if (up) { shut(); return 1100; } if (++since > 2) { openUp(told); return 4200; } tell((told + 1) % N); });
+  const byHand = () => { telling.rest(true); clearTimeout(back); back = setTimeout(() => telling.rest(false), up ? 9000 : 4000); }; let back = 0;
+  alerts.forEach((b, i) => { b.onclick = () => { openUp(i); byHand(); }; }); app.onclick = home.onclick = () => { shut(); byHand(); }; kinds.forEach(b => { b.onclick = e => { e.preventDefault(); const i = +b.dataset.k; if (i === told && !up) openUp(i); else tell(i); byHand(); }; b.onkeydown = e => { if (e.key === ' ') { e.preventDefault(); b.click(); } }; }); addEventListener('keydown', e => { if (e.key === 'Escape' && up) { shut(); byHand(); } });
+  sc.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse') { clearTimeout(back); telling.rest(true); } }); sc.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') telling.rest(false); }); news.addEventListener('focusin', e => { if (e.target.matches(':focus-visible')) telling.rest(true); }); news.addEventListener('focusout', () => telling.rest(false));
+  new IntersectionObserver((es, o) => { if (es[0].isIntersecting) { near = true; fetch_(told); o.disconnect(); } }, {rootMargin: '120% 0px'}).observe(news);
+
+  // ── half a mark: every answer is the app's own, looked up ──
+  const board = $('.board'), range = $('#final'), squares = $$('.hundred i'), stops = $$('.stops button'), letterEl = $('#letter'), gpa = $('#cgpa'), note = $('#note'), steps = $$('.dial button'); let letter = '', total = 0, sliding = 0, touched = false;
+  const NEED = stops.map(b => [b.textContent, +b.dataset.to]).sort((p, q) => p[1] - q[1]), a_ = l => (/^[AF]/.test(l) ? 'An ' : 'A ') + l;
   function grade(quiet) {
     const v = +range.value, i = Math.round(v * 2), l = D.letter[i], to = D.total[i], up = to >= total; range.style.setProperty('--v', v * 2 + '%'); $('#f').textContent = v; range.setAttribute('aria-valuetext', `${v} of 50, ${a_(l).toLowerCase().split(' ')[0]} ${l}, CGPA ${D.cgpa[i]}`);
     squares.forEach((s, k) => { const n = k + 1, c = n === to ? 'edge' : n <= D.earned ? 'got' : n < to ? 'will' : n <= D.highest ? 'can' : ''; if (s.className !== c) s.className = c; });
@@ -66,23 +79,22 @@
   const be = i => { roomEls.forEach((e, k) => { e.classList.toggle('on', k === i); e.classList.toggle('gone', k === room && k !== i); }); whens.forEach((w, k) => { w.classList.toggle('on', k === i); if (k === i) w.setAttribute('aria-current', 'true'); else w.removeAttribute('aria-current'); }); room = i; };
   const passing = plays(day, 3600, () => be((room + 1) % 3)); whens.forEach((w, k) => { w.onclick = () => { if (k !== room) be(k); passing.stop(); }; });
 
-  // ── everything else: ten names, all in sight, and one phone. It goes round by itself until a hand is on it ──
-  const rest = $('.rest'), list = $('.names'), names = $$('li', list), abouts = $$('.about p'), reel = $('.reel'); let which = 0, aim = -1, freed = 0;
-  function turn(i) { which = i; names.forEach((e, k) => { e.classList.toggle('on', k === i); e.style.setProperty('--below', k > i ? 1 : 0); }); abouts.forEach((e, k) => e.classList.toggle('on', k === i)); if (TALL.matches) list.scrollTo({left: names[i].offsetLeft - names[0].offsetLeft, behavior: still.matches ? 'instant' : 'smooth'}); }
-  function show(i, at) { aim = i; clearTimeout(freed); freed = setTimeout(() => { aim = -1; }, 900); turn(i); reel.scrollTo({left: reel.children[i].offsetLeft, behavior: at || still.matches ? 'instant' : 'smooth'}); }
-  const going = plays(rest, 4200, () => show((which + 1) % names.length)); names.forEach((e, k) => { $('button', e).onclick = () => { going.stop(); show(k); }; });
-  reel.addEventListener('scroll', () => { const i = clamp(Math.round(reel.scrollLeft / Math.max(1, reel.clientWidth)), 0, names.length - 1); if (aim >= 0) { if (i === aim && Math.abs(reel.scrollLeft - reel.children[i].offsetLeft) < 2) aim = -1; return; } if (i !== which) turn(i); }, {passive: true});
-  for (const k of ['pointerdown', 'wheel', 'touchstart']) reel.addEventListener(k, e => { if (k !== 'wheel' || Math.abs(e.deltaX) > Math.abs(e.deltaY)) { aim = -1; going.stop(); } }, {passive: true});
-  list.addEventListener('keydown', e => { const by = {ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1}[e.key]; if (!by) return; e.preventDefault(); going.stop(); const i = (which + by + names.length) % names.length; show(i); $('button', names[i]).focus({preventScroll: true}); });
-  new IntersectionObserver((es, o) => { if (es[0].isIntersecting) { $$('img', reel).forEach(m => { m.loading = 'eager'; }); o.disconnect(); } }, {rootMargin: '100% 0px'}).observe(rest);
+  // ── the semester, a chapter at a time: the one that crosses the middle of the screen is being read. The phone turns to its screen as
+  // the app's own screens come, whole from the right, and goes back the way it came; and what it is about lifts out ──
+  const chs = $$('.ch'), turns = $('.turns'), pages = $$('.turn'), lifts = pages.map((_, i) => $('.l' + i, turns)); let which = 0;
+  function show(i, at) { which = i; turns.classList.toggle('day-lit', !!chs[i].dataset.light); pages.forEach((p, k) => { p.classList.toggle('on', k === i); p.classList.toggle('was', k < i); }); lifts.forEach((l, k) => { if (l) l.classList.toggle('on', k === i && !at); }); }
+  const reading = new IntersectionObserver(es => { for (const e of es) if (e.isIntersecting) { if (TALL.matches) continue; show(+e.target.dataset.k); } }, {rootMargin: '-50% 0px -50% 0px'}); chs.forEach(c => reading.observe(c)); show(0, true);
+  // a phone's own chapters: each lifts its card once, when most of it is in sight
+  const lifting = new IntersectionObserver(es => { for (const e of es) if (e.isIntersecting) { $('.lift', e.target)?.classList.add('on'); $('.hole', e.target)?.classList.add('on'); lifting.unobserve(e.target); } }, {threshold: .55}); chs.forEach(c => lifting.observe($('.own', c)));
+  new IntersectionObserver((es, o) => { if (es[0].isIntersecting) { for (const m of $$('.rest img')) if (m.offsetParent) { m.loading = 'eager'; if (m.decode) m.decode().catch(() => {}); } turns.classList.add('ready'); o.disconnect(); } }, {rootMargin: '100% 0px'}).observe($('.rest'));
 
-  const again = () => { measure(); tell(told, true); void pile.offsetWidth; show(which, true); }; let wide = L.wide();
+  const again = () => { measure(); tell(told, true); void pile.offsetWidth; }; let wide = L.wide();
   addEventListener('resize', () => { if (L.wide() !== wide) { wide = L.wide(); again(); } }); if (document.fonts) document.fonts.ready.then(again); again();
 
   // things that happen once, as they come into view
   const enter = new IntersectionObserver(es => { for (const e of es) if (e.isIntersecting) { e.target.classList.add('up'); enter.unobserve(e.target); } }, {threshold: .14}); $$('.kin').forEach(e => enter.observe(e)); new IntersectionObserver((es, o) => { if (es[0].isIntersecting) { shown(); o.disconnect(); } }, {threshold: .4}).observe(board);
 
-  L.scenes = {tell, turn, show, be, grade, telling, passing, going, get told() { return told; }, get which() { return which; }, get room() { return room; }};
+  L.scenes = {tell, openUp, shut, show, be, grade, telling, passing, get up() { return up; }, get told() { return told; }, get which() { return which; }, get room() { return room; }};
   // ?fps: a small readout, to be looked at on a slow phone. Frames a second, the longest frame, and how far the sky has stepped down
   if (/[?&]fps/.test(location.search)) {
     const b = document.body.appendChild(document.createElement('div')); b.style.cssText = 'position:fixed;z-index:99;left:8px;top:8px;padding:6px 10px;border-radius:10px;background:#000c;color:#fff;font:600 13px/1.4 monospace;pointer-events:none;white-space:pre'; let n = 0, worst = 0, t = performance.now(), last = t, low = 999, all = [];

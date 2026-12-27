@@ -9,8 +9,12 @@
 (() => {
   const hero = document.querySelector('.hero'), cv = document.getElementById('glass');
   if (!hero || !cv) return;
-  const BASE = hero.dataset.base || '', PLATE_SRC = BASE + (hero.dataset.plate || 'a/hero-home.webp'), HAS_TURN = hero.dataset.turn !== 'off';
+  const BASE = hero.dataset.base || '', HAS_TURN = hero.dataset.turn !== 'off';
   const TURN_SRC = BASE + (hero.dataset.turn && hero.dataset.turn !== 'off' ? hero.dataset.turn : 'a/turn-home/b');   // frame i is TURN_SRC + i + '.webp'
+  const frameUrl = (i) => `${TURN_SRC}${i}.webp${hero.dataset.tv ? '?v=' + hero.dataset.tv : ''}`;
+  // The B before it can turn is the resting frame itself, never a second picture of it: that one was larger, and every edge
+  // shimmered as the frames took over from it, in the middle of the first visit's intro (27 Dec 2026)
+  const PLATE_SRC = HAS_TURN ? frameUrl(+hero.dataset.tr || 8) : BASE + (hero.dataset.plate || 'a/hero-home.webp');
   const flags = new URLSearchParams(location.search), hash = location.hash;
   const POSTER = flags.has('poster'), DEBUG = flags.has('debug') || hash === '#debug';
   if (POSTER) document.documentElement.classList.add('poster-capture');
@@ -353,7 +357,7 @@ void main() {
     const want = Math.max(TURN.use[0], Math.min(TURN.use[1], n * -TURN.use[0] * FA)) - 18 * sc;    // one rate: the left edge is the left end
     // no further than the frames that are in (loadTurn brings them from the rest pose outwards)
     const at = (l) => (TURN.i0 + l * TURN.step - FR) * FD, aim = TURN.whole ? want : Math.max(at(TURN.lo), Math.min(at(TURN.hi), want));
-    // The frames take over from the still plate at the rest pose (the same picture, so the switch is invisible), and
+    // The frames take over from the still plate at the rest pose (the very same picture, so the switch can't be seen), and
     // the pointer may already be asking for an angle. A spring (critically damped) carries the B there: it gets going
     // quickly and lands softly, settling in about 0.8 s. It stays on while frames are still arriving, so the range
     // opening is never a step; after that the angle follows the pointer directly.
@@ -374,7 +378,7 @@ void main() {
       pool: (() => { const k = outCubic((t - .4) / 2.4); const px = bN + .04 + (st.sx - bN) * .36 + .07 * Math.sin(st.phase);
         return [-.25 + (px + .25) * k, .24 + v * .14 + .035 * Math.sin(st.phase * .63)]; })(),
       frame: Math.max(TURN.lo, Math.min(TURN.hi, layer)),
-      fade: outCubic((t - .1) / 1.2) * (1 - .35 * sc),
+      fade: outCubic(t / 1.1) * (1 - .35 * sc),
     };
   }
   let drew = false;
@@ -450,7 +454,9 @@ void main() {
   new IntersectionObserver(([e]) => { visible = e.isIntersecting; gyro(visible); visible ? start() : stop(); }, { threshold: 0 }).observe(hero);
   document.addEventListener('visibilitychange', () => document.hidden ? stop() : start());
   document.addEventListener('viewer:open', stop); document.addEventListener('viewer:close', start);   // the full-screen viewer covers the hero: no need to draw it
-  addEventListener('resize', () => { layout(); if (!running && ready) draw(state(performance.now(), 0)); }, { passive: true });
+  // a window made much larger than the pictures were unpacked for: they are unpacked again, at their own size
+  let refit = 0;
+  addEventListener('resize', () => { layout(); if (!running && ready) draw(state(performance.now(), 0)); if (FIT && ready && Hb * dpr > FIT * 1.15) { clearTimeout(refit); refit = setTimeout(() => { FIT = 0; load(PLATE_SRC).then((im) => bitmap(im, true)).then((im) => { if (lost) return; IMG.plate = im; upload(0, im, { premult: true, mips: false }); loadTurn(); }).catch(() => {}); }, 300); } }, { passive: true });
   // A lost context (driver reset, a laptop switching graphics chips, too many tabs) usually comes back: wait for it and
   // rebuild. Only if it stays lost, or is lost again, does the still picture stand in.
   let losses = 0, lostTimer = 0;
@@ -465,7 +471,7 @@ void main() {
     clearTimeout(lostTimer); lost = false; diag.mode = 'live';
     try {
       setup();
-      if (IMG.plate) { upload(0, IMG.plate, { premult: true }); upload(1, IMG.refr, { repeat: true, mips: false }); }
+      if (IMG.plate) { upload(0, IMG.plate, { premult: true, mips: !HAS_TURN }); upload(1, IMG.refr, { repeat: true, mips: false }); }
       if (TURN.n) loadTurn();                               // the frames again, from the cache
       layout();
     } catch (err) { console.error(err); fallback('could not rebuild after a lost context: ' + err.message); return; }
@@ -475,8 +481,13 @@ void main() {
 
   const load = (src) => new Promise((res, rej) => { const im = new Image(); im.decoding = 'async'; im.onload = () => res(im); im.onerror = rej; im.src = src; });
   // decoded (and premultiplied) off the main thread, so the upload is a plain copy
-  const bitmap = (im, premult) => window.createImageBitmap
-    ? createImageBitmap(im, { premultiplyAlpha: premult ? 'premultiply' : 'none', colorSpaceConversion: 'none' }).catch(() => im) : Promise.resolve(im);
+  const bitmap = (im, premult, more) => window.createImageBitmap
+    ? createImageBitmap(im, { premultiplyAlpha: premult ? 'premultiply' : 'none', colorSpaceConversion: 'none', ...more }).catch(() => im) : Promise.resolve(im);
+  // Where the B is drawn much smaller than its pictures (a small window on a coarse screen), every one of them is made that
+  // small as it is unpacked, the resting one too. They used to be softened all at once when the last had come: a flicker
+  let FIT = 0;
+  const fit = () => FIT ? { resizeHeight: FIT, resizeWidth: Math.round(FIT * aspect), resizeQuality: 'high' } : {};
+  const fitTo = (h0) => { const want = Math.ceil(Hb * dpr); FIT = HAS_TURN && want < h0 * .6 ? want : 0; return FIT; };
   const dims = (im) => [im.naturalWidth || im.width, im.naturalHeight || im.height];
   const upload = (unit, im, { premult = false, repeat = false, mips = true } = {}) => {
     const tex = gl.createTexture(); gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, tex);
@@ -499,17 +510,17 @@ void main() {
     const N = TURN.n, rest = Math.max(0, Math.min(N - 1, Math.round((FR - TURN.i0) / TURN.step)));
     Object.assign(TURN, { lo: rest, hi: rest, ready: false, whole: false, free: false, at: 0, mix: 0 });
     const order = [rest]; for (let d = 1; order.length < N; d++) { if (rest - d >= 0) order.push(rest - d); if (rest + d < N) order.push(rest + d); }
-    const url = (l) => `${TURN_SRC}${TURN.i0 + l * TURN.step}.webp${hero.dataset.tv ? '?v=' + hero.dataset.tv : ''}`;
+    const url = (l) => frameUrl(TURN.i0 + l * TURN.step);
     const one = (u) => window.createImageBitmap
       ? fetch(u, cachedOnly ? { cache: 'only-if-cached', mode: 'same-origin' } : { priority: 'low' }).then((r) => { if (!r.ok) throw new Error(r.status); return r.blob(); })
-        .then((b) => createImageBitmap(b, { premultiplyAlpha: 'premultiply', colorSpaceConversion: 'none' }))
+        .then((b) => createImageBitmap(b, { premultiplyAlpha: 'premultiply', colorSpaceConversion: 'none', ...fit() }))
       : load(u).then((im) => bitmap(im, true));
     const have = new Array(N).fill(false), queue = [];
-    let tex = null, small = false, next = 0, left = N, pumping = false;
+    let tex = null, next = 0, left = N, pumping = false;
     const make = (im) => {
-      const [w0, h0] = dims(im); small = Hb * dpr < h0 * .5;             // mipmaps only where the B is drawn much smaller than the frames
+      const [w0, h0] = dims(im);
       tex = gl.createTexture(); gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D_ARRAY, tex);
-      gl.texStorage3D(gl.TEXTURE_2D_ARRAY, small ? 1 + Math.floor(Math.log2(Math.max(w0, h0))) : 1, gl.RGBA8, w0, h0, N);
+      gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 1, gl.RGBA8, w0, h0, N);
       gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
       gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
       TURN.aspect = w0 / h0;
@@ -531,7 +542,6 @@ void main() {
       } while (queue.length && !COARSE && performance.now() - t < 4);
       if (have[rest]) TURN.ready = true;
       if (!left) {
-        if (small) { gl.generateMipmap(gl.TEXTURE_2D_ARRAY); gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); }
         TURN.whole = true; TURN.wholeAt = performance.now();
       }
       pump();
@@ -547,7 +557,8 @@ void main() {
     };
     return Promise.all(Array.from({ length: 6 }, fetchNext));
   }
-  Promise.all([load(PLATE_SRC).then((im) => bitmap(im, true)), load(BASE + 'a/glass-refraction.png').then((im) => bitmap(im, false))]).then(([plateImg, refrImg]) => {
+  let plateEl = null;
+  Promise.all([load(PLATE_SRC).then((im) => bitmap(plateEl = im, true)), load(BASE + 'a/glass-refraction.png').then((im) => bitmap(im, false))]).then(async ([plateImg, refrImg]) => {
     try { setupFinish(); } catch (e) { console.error(e); fallback('shader error: ' + e.message); return; }
     try {
       IMG.plate = plateImg; IMG.refr = refrImg;
@@ -559,9 +570,10 @@ void main() {
         for (let yy = 0; yy < sh; yy++) for (let xx = 0; xx < sw; xx++) if (a[(yy * sw + xx) * 4 + 3] > 24) { if (xx < l) l = xx; if (xx > r) r = xx; }
         if (r > l) VIS = [(l / sw - .5) * aspect, ((r + 1) / sw - .5) * aspect];
       } catch (e) { /* keep the estimate */ }
-      upload(0, plateImg, { premult: true });
-      upload(1, refrImg, { repeat: true, mips: false });     // shifts must not be averaged across the seam
       layout();
+      if (fitTo(dims(plateImg)[1])) IMG.plate = plateImg = await bitmap(plateEl, true, fit());
+      upload(0, plateImg, { premult: true, mips: !HAS_TURN });
+      upload(1, refrImg, { repeat: true, mips: false });     // shifts must not be averaged across the seam
     } catch (err) { console.error(err); fallback('could not set up the textures: ' + err.message); return; }
     ready = true; t0 = performance.now();
     // arriving from another page of the site: no intro (no fade-up, slide or light sweep), the glass is simply there
