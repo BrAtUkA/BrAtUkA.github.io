@@ -112,7 +112,9 @@ export default {
     if (review) out.headers.set('x-robots-tag', 'noindex, nofollow');   // review previews stay out of search
     const type = out.headers.get('content-type') || '';
     // files whose address carries their version never change under it: a year. The rest: a week
-    if (path.startsWith('/a/')) out.headers.set('cache-control', url.searchParams.has('v') ? 'public, max-age=31536000, immutable' : 'public, max-age=604800, stale-while-revalidate=86400');
+    // (only what is there: while a new version spreads, a file may be missing for a few seconds, and that must not be kept)
+    if (path.startsWith('/a/') && !res.ok && res.status !== 304) out.headers.set('cache-control', 'no-store');
+    else if (path.startsWith('/a/')) out.headers.set('cache-control', url.searchParams.has('v') ? 'public, max-age=31536000, immutable' : 'public, max-age=604800, stale-while-revalidate=86400');
     else if (type.includes('text/html')) out.headers.set('cache-control', 'public, max-age=0, must-revalidate');
     // previews stay out of the visitor stats: the analytics token belongs to bratuka.dev (elsewhere it is refused, with console errors)
     if (review && type.includes('text/html'))
